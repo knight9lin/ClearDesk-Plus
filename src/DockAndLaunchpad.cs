@@ -53,8 +53,12 @@ namespace ClearDesk
         };
         TextBox search;
         Border searchBorder;
+        StackPanel categoryBar;
+        ScrollViewer categoryScroll;
+        string activeViewMode; // "folders", "all", or "cat:<id>"
         MenuItem searchMenuItem;
         List<string> paths = new List<string>();
+        List<string> shownPaths = new List<string>();
         bool dismissing;
         OutsideClickWatcher outside;
         DispatcherTimer deactivateTimer;
@@ -85,11 +89,12 @@ namespace ClearDesk
             Header.Visibility = Visibility.Collapsed;
             Layout.Margin = new Thickness(28, 22, 28, 20);
             Body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Body.RowDefinitions.Add(new RowDefinition());
             Body.Height = Height - 44;
             var bar = new Grid
             {
-                Margin = new Thickness(30, 0, 30, 26)
+                Margin = new Thickness(30, 0, 30, 12)
             };
             bar.ColumnDefinitions.Add(new ColumnDefinition());
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -121,6 +126,15 @@ namespace ClearDesk
                 hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
                 Refresh();
             };
+            search.PreviewKeyDown += delegate (object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter)
+                {
+                    if (shownPaths.Count > 0 && icons.Open != null)
+                        icons.Open(shownPaths[0]);
+                    e.Handled = true;
+                }
+            };
             var add = Program.Button("＋", AddFiles);
             add.Template = FluidUI.IconTemplate();
             add.FontSize = 28;
@@ -129,18 +143,45 @@ namespace ClearDesk
             Grid.SetColumn(add, 1);
             bar.Children.Add(add);
             Body.Children.Add(bar);
-            Grid.SetRow(icons, 1);
+
+            categoryBar = new StackPanel { Orientation = Orientation.Horizontal };
+            categoryScroll = new ScrollViewer
+            {
+                Content = categoryBar,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Margin = new Thickness(30, 0, 30, 14),
+                Focusable = false
+            };
+            categoryScroll.PreviewMouseWheel += delegate (object s, MouseWheelEventArgs e)
+            {
+                categoryScroll.ScrollToHorizontalOffset(categoryScroll.HorizontalOffset - e.Delta * 0.5);
+                e.Handled = true;
+            };
+            Grid.SetRow(categoryScroll, 1);
+            Body.Children.Add(categoryScroll);
+
+            activeViewMode = (!Program.Preview && Program.S != null && Program.S.LaunchpadGroupByCategory) ? "folders" : "all";
+
+            Grid.SetRow(icons, 2);
             Body.Children.Add(icons);
             icons.Open = delegate (string path)
             {
+                if (AppCategorizer.IsVirtualCategory(path))
+                {
+                    activeViewMode = "cat:" + AppCategorizer.ParseCategoryId(path);
+                    icons.ResetScroll();
+                    Refresh(true);
+                    return;
+                }
                 dismissing = true;
                 Program.OpenItem(path);
                 Close();
             };
             icons.MenuFor = BuildItemMenu;
             Prof.Add("ctor-before-items " + born.Elapsed.TotalMilliseconds.ToString("0.0"));
-            paths = LaunchpadStore.Paths();
-            restPending = paths.Count > FirstBatch;
+            paths = AppCategorizer.DeduplicateShortcuts(LaunchpadStore.Paths());
+            restPending = activeViewMode == "all" && paths.Count > FirstBatch;
             Prof.Add("paths " + born.Elapsed.TotalMilliseconds.ToString("0.0") + " n=" + paths.Count);
             ApplySearch();
             Refresh();
@@ -148,7 +189,25 @@ namespace ClearDesk
             KeyDown += delegate (object s, KeyEventArgs e)
             {
                 if (e.Key == Key.Escape)
+                {
+                    if (activeViewMode != null && activeViewMode.StartsWith("cat:", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(search.Text))
+                    {
+                        activeViewMode = (Program.S != null && Program.S.LaunchpadGroupByCategory) ? "folders" : "all";
+                        icons.ResetScroll();
+                        Refresh(true);
+                        e.Handled = true;
+                        return;
+                    }
                     Dismiss();
+                }
+                else if (e.Key == Key.Back && (search == null || string.IsNullOrEmpty(search.Text))
+                    && activeViewMode != null && activeViewMode.StartsWith("cat:", StringComparison.OrdinalIgnoreCase))
+                {
+                    activeViewMode = "folders";
+                    icons.ResetScroll();
+                    Refresh(true);
+                    e.Handled = true;
+                }
             };
             deactivateTimer = new DispatcherTimer
             {
@@ -227,16 +286,35 @@ namespace ClearDesk
         internal bool TestSearchVisible { get { return searchBorder != null && searchBorder.Visibility == Visibility.Visible; } }
         internal MenuItem TestSearchItem { get { return searchMenuItem; } }
 
-        internal void ReloadItems() { paths = LaunchpadStore.Paths(); Refresh(true); }
+        internal void ReloadItems() { paths = AppCategorizer.DeduplicateShortcuts(LaunchpadStore.Paths()); Refresh(true); }
         internal FluidGrid TestGrid { get { return icons; } }
         internal IList<string> TestPaths { get { return paths; } }
 
         internal ContextMenu BuildItemMenu(string path)
         {
             var menu = new ContextMenu();
+            if (AppCategorizer.IsVirtualCategory(path))
+            {
+                menu.Items.Add(Item("打开分类文件夹", delegate
+                {
+                    activeViewMode = "cat:" + AppCategorizer.ParseCategoryId(path);
+                    icons.ResetScroll();
+                    Refresh(true);
+                }));
+                menu.Items.Add(Item("切换为全部平铺", delegate
+                {
+                    activeViewMode = "all";
+                    if (Program.S != null) { Program.S.LaunchpadGroupByCategory = false; Program.Save(); }
+                    icons.ResetScroll();
+                    Refresh(true);
+                }));
+                return menu;
+            }
             var admin = Item("以管理员身份运行", delegate { dismissing = true; if (AdminRun.Run(path)) Close(); else dismissing = false; });
             admin.Tag = "admin";
             if (AdminRun.Supported(path)) { menu.Items.Add(admin); menu.Items.Add(new Separator()); }
+            if (DesktopClassifier.IsApp(path))
+                menu.Items.Add(AppCategorizer.BuildMoveCategoryMenu(this, path));
             menu.Items.Add(Item("固定到 Dock", delegate
             {
                 if (!Program.S.Pins.Contains(path)) { Program.S.Pins.Add(path); Program.Save(); Program.RefreshDock(); }
@@ -362,8 +440,12 @@ namespace ClearDesk
             if (h == own)
                 return true;
             var source = System.Windows.Interop.HwndSource.FromHwnd(h);
-            if (source != null && source.RootVisual != null && source.RootVisual.GetType().Name == "PopupRoot")
-                return true;
+            if (source != null && source.RootVisual != null)
+            {
+                if (source.RootVisual.GetType().Name == "PopupRoot") return true;
+                var win = source.RootVisual as Window;
+                if (win != null && win.Owner == this) return true;
+            }
             for (int i = 0; i < 8 && h != IntPtr.Zero; i++)
             {
                 h = Native.GetParent(h);
@@ -481,11 +563,104 @@ namespace ClearDesk
         internal const int FirstBatch = 35;
         bool restPending;
         internal bool TestRestPending { get { return restPending; } }
+        void RebuildCategoryBar(List<AppCategoryGroup> groups)
+        {
+            if (categoryBar == null) return;
+            categoryBar.Children.Clear();
+            bool searching = (search.Text ?? "").Trim().Length > 0;
+            AddCategoryPill("文件夹视图", !searching && activeViewMode == "folders", delegate
+            {
+                if (search != null && search.Text.Length > 0) search.Text = "";
+                activeViewMode = "folders";
+                if (Program.S != null && !Program.Preview) { Program.S.LaunchpadGroupByCategory = true; Program.Save(); }
+                icons.ResetScroll();
+                Refresh(true);
+            });
+            AddCategoryPill("全部平铺 (" + paths.Count + ")", !searching && activeViewMode == "all", delegate
+            {
+                if (search != null && search.Text.Length > 0) search.Text = "";
+                activeViewMode = "all";
+                if (Program.S != null && !Program.Preview) { Program.S.LaunchpadGroupByCategory = false; Program.Save(); }
+                icons.ResetScroll();
+                Refresh(true);
+            });
+            foreach (var g in groups)
+            {
+                string mode = "cat:" + g.Id;
+                AddCategoryPill(g.Name + " (" + g.Items.Count + ")", !searching && string.Equals(activeViewMode, mode, StringComparison.OrdinalIgnoreCase), delegate
+                {
+                    if (search != null && search.Text.Length > 0) search.Text = "";
+                    activeViewMode = mode;
+                    icons.ResetScroll();
+                    Refresh(true);
+                });
+            }
+        }
+
+        void AddCategoryPill(string text, bool active, Action onClick)
+        {
+            var bg = active
+                ? new SolidColorBrush(Color.FromArgb(180, 38, 128, 158))
+                : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+            var border = active
+                ? new SolidColorBrush(Color.FromArgb(210, 140, 225, 255))
+                : new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Background = bg,
+                BorderBrush = border,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 5, 12, 5),
+                Margin = new Thickness(0, 0, 8, 0),
+                Cursor = Cursors.Hand,
+                Child = Program.Text(text, 12, active ? "#FFFFFF" : "#DCE6F2")
+            };
+            pill.MouseEnter += delegate { if (!active) pill.Background = new SolidColorBrush(Color.FromArgb(56, 255, 255, 255)); };
+            pill.MouseLeave += delegate { if (!active) pill.Background = bg; };
+            pill.MouseLeftButtonUp += delegate (object s, MouseButtonEventArgs e) { onClick(); e.Handled = true; };
+            categoryBar.Children.Add(pill);
+        }
+
         void Refresh(bool full = false)
         {
-            var shown = paths.Where(p => Program.DisplayName(p).IndexOf(search.Text ?? "", StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
-            if (full || (search.Text ?? "").Length > 0 || shown.Count <= FirstBatch || !restPending) { restPending = false; icons.SetItems(shown); }
-            else icons.SetItems(shown.Take(FirstBatch));
+            var groups = AppCategorizer.BuildGroups(paths, "launchpad");
+            RebuildCategoryBar(groups);
+            string q = (search.Text ?? "").Trim();
+            if (q.Length > 0)
+            {
+                shownPaths = paths.Where(p => Program.DisplayName(p).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+                restPending = false;
+                icons.SetItems(shownPaths);
+                return;
+            }
+            if (activeViewMode == "folders")
+            {
+                shownPaths = groups.Select(g => g.VirtualPath).ToList();
+                restPending = false;
+                icons.SetItems(shownPaths);
+                return;
+            }
+            if (activeViewMode != null && activeViewMode.StartsWith("cat:", StringComparison.OrdinalIgnoreCase))
+            {
+                string cid = activeViewMode.Substring(4);
+                var match = groups.FirstOrDefault(g => string.Equals(g.Id, cid, StringComparison.OrdinalIgnoreCase));
+                if (match != null && match.Items.Count > 0)
+                {
+                    shownPaths = match.Items.ToList();
+                    restPending = false;
+                    icons.SetItems(shownPaths);
+                    return;
+                }
+                activeViewMode = "folders";
+                shownPaths = groups.Select(g => g.VirtualPath).ToList();
+                restPending = false;
+                icons.SetItems(shownPaths);
+                return;
+            }
+            shownPaths = paths.ToList();
+            if (full || shownPaths.Count <= FirstBatch || !restPending) { restPending = false; icons.SetItems(shownPaths); }
+            else icons.SetItems(shownPaths.Take(FirstBatch));
         }
         void FinishOpen()
         {

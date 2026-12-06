@@ -190,6 +190,7 @@ namespace ClearDesk
             g=AddGroup(1,"桌面收纳");
             Row(g,"新建收纳格","拖入文件只添加引用，不移动原文件。",ActionButton("新建",Program.NewBox));
             Row(g,"重新显示桌面收纳","恢复已关闭或折叠的收纳格。",ActionButton("恢复显示",delegate { foreach(var b in state.Boxes) { b.Enabled=true; b.Collapsed=false; b.Height=Math.Max(OrganizerWindow.MinH,b.Height); } Changed(); Program.Rebuild(); }));
+            Toggle(g,"软件自动分文件夹","在“桌面软件”收纳格和启动台中，自动按开发与工程、游戏与娱乐、社交与办公、影音与创作、浏览与网络、系统与工具分类归入文件夹；右键任意软件也可手动调整分类。",state.LaunchpadGroupByCategory,v => { state.LaunchpadGroupByCategory=v; foreach(var b in state.Boxes) if (b.Desktop && b.DesktopFilter=="apps" && string.IsNullOrEmpty(b.CategoryFilter)) b.GroupByCategory=v; AppCategorizer.RefreshAllViews(); });
             Toggle(g,"隐藏搜索","隐藏收纳格和启动台里的搜索框（收纳格的标题栏更窄，也可以缩得更小）。收纳格和启动台的右键菜单里也有“显示搜索”。",state.HideSearch,v => { if (Program.Preview) state.HideSearch=v; else Program.SetSearchHidden(v); });
             Row(g,"整理与查找","拖动标题移动位置；收纳格支持搜索、网格与列表、缩放和折叠，最小可以缩到和文件映射一样小。");
             g=AddGroup(2,"Dock 与启动台");

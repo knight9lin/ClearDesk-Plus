@@ -23,6 +23,7 @@ namespace ClearDesk
         internal Func<TrayItem, int, string> Clicker = TrayAccess.Click;
         internal Action<string, string> Toast = delegate { };
         internal Action<int> CountChanged = delegate { };
+        internal Action HiddenFinished = delegate { };
         internal Func<bool> Polling = () => true;
         internal string CachePath, IconsPath;
         internal bool AutoRead = true;
@@ -136,7 +137,7 @@ namespace ClearDesk
         {
             if (busy || readingHidden) return; busy = true; readingHidden = true; refresh.Opacity = .4; Render(true);
             Task.Run(() => { try { return ReadHidden(true); } catch (Exception e) { Program.Log(e); return null; } }).ContinueWith(t =>
-                ui.BeginInvoke(new Action(delegate { busy = false; readingHidden = false; refresh.Opacity = 1; SetHidden(t.Result, announce); })));
+                ui.BeginInvoke(new Action(delegate { busy = false; readingHidden = false; refresh.Opacity = 1; SetHidden(t.Result, announce); HiddenFinished(); })));
         }
 
         internal void SetHidden(List<TrayItem> items, bool announce)

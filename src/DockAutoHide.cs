@@ -123,10 +123,35 @@ namespace ClearDesk
             return enabled && hidden && !wantHide && !peekedByPointer;
         }
         DispatcherTimer showDelay; internal int DelayedShows;
+        internal bool FullscreenActive()
+        {
+            if (Program.Rendering || Program.Preview) return false;
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == IntPtr.Zero || !Native.IsWindowVisible(fg) || Native.IsIconic(fg)) return false;
+            uint pid; Native.GetWindowThreadProcessId(fg, out pid);
+            if (pid == own) return false;
+            string cls = Native.Class(fg);
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" || cls == "#32768") return false;
+            Native.RECT r;
+            if (DwmGetWindowAttribute(fg, 9, out r, Marshal.SizeOf(typeof(Native.RECT))) != 0 && !Native.GetWindowRect(fg, out r)) return false;
+            var mon = dock.Geometry().Monitor;
+            if (mon.R <= mon.L || mon.B <= mon.T) return false;
+            // True fullscreen covers the entire physical monitor (past the reserved bottom Dock strip)
+            return r.L <= mon.L + 2 && r.T <= mon.T + 2 && r.R >= mon.R - 2 && r.B >= mon.B - 2;
+        }
+
         internal void Evaluate()
         {
             if (disposed || dock.WasClosed || pointer == null) return;      // 2.3.2: not started (test hook / Rendering mode) = nothing to evaluate
             bool enabled = Program.S.DockAutoHide;
+            bool fullscreen = !enabled && FullscreenActive();
+            if (fullscreen)
+            {
+                Overlapped = true;
+                Apply(!PeekedByPointer);
+                if (!pointer.IsEnabled) pointer.Start();
+                return;
+            }
             Overlapped = enabled && FindOverlap();
             if (!enabled || !Overlapped) PeekedByPointer = false;
             bool hide = ShouldHide(enabled, Overlapped, PeekedByPointer);
@@ -155,6 +180,7 @@ namespace ClearDesk
             var area = ShownRect();
             if (Hidden)
             {
+                if (!Program.S.DockAutoHide && !FullscreenActive()) { Evaluate(); return; }
                 if (InSummonZone(p.X, p.Y, area.L, area.R, monitorBottom))
                 {
                     PeekedByPointer = true; leftAt = DateTime.MaxValue; Apply(false);

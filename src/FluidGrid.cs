@@ -43,6 +43,12 @@ namespace ClearDesk
 
         public int Columns { get; private set; }
 
+        public void ResetScroll()
+        {
+            offset = targetOffset = 0;
+            pan.Y = 0;
+        }
+
         public double Offset
         {
             get
@@ -174,7 +180,16 @@ namespace ClearDesk
                     canvas.Children.Add(tile.Host);
                 }
                 else
+                {
                     old.Remove(path);
+                    if (AppCategorizer.IsVirtualCategory(path))
+                    {
+                        string label = Program.DisplayName(path);
+                        tile.Label.Text = label;
+                        tile.Button.ToolTip = label;
+                        IconCache.Bind(tile.Icon, path);
+                    }
+                }
                 Configure(tile);
                 tiles.Add(tile);
             }

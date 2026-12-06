@@ -21,6 +21,9 @@ namespace ClearDesk
         readonly List<double> sizes = new List<double>();
         readonly List<Border> dots = new List<Border>();
         readonly RunningApps running = new RunningApps();
+        DockWindowSwitcher switcher;
+        DispatcherTimer hoverPreviewTimer;
+        Button hoverPreviewButton;
         List<DockEntry> entries = new List<DockEntry>();
         Border plate, separator, marker;
         GlassPane dockGlass;
@@ -120,6 +123,8 @@ namespace ClearDesk
                 Attention.Changed -= attentionHandler;
                 if (attentionTimer != null) attentionTimer.Stop();
                 if (rebuildTimer != null) rebuildTimer.Stop();
+                if (hoverPreviewTimer != null) hoverPreviewTimer.Stop();
+                if (switcher != null && !switcher.WasClosed) switcher.Close();
                 if (backdropRefresh != null) backdropRefresh.Stop();
                 CancelBackdropSwap();
                 StopFrames();
@@ -538,7 +543,7 @@ namespace ClearDesk
                 bool sameGeometry = geometrySig == nextGeometrySig;
                 geometrySig = nextGeometrySig;
                 var wa = DockPlacement.WorkDip(geo);
-                int count = entries.Count + 1;
+                int count = entries.Count + 3;
                 double gap = separatorBefore >= 0 ? 18 : 0;
                 baseSize = Math.Min(Program.S.DockSize, Math.Max(16, (wa.Width - 180 - gap) / count - 9));
                 targetWidth = Math.Min(wa.Width - 20, 40 + count * (baseSize + 9) + 130 + gap);
@@ -555,6 +560,8 @@ namespace ClearDesk
                 KeepOrAddIcon(null, departing);
                 for (int i = 0; i < entries.Count; i++)
                     entries[i] = KeepOrAddIcon(entries[i], departing);
+                KeepOrAddStartMenu(departing);
+                KeepOrAddControlCenter(departing);
                 foreach (var old in departing)
                 {
                     canvas.Children.Remove(old.Halo);
@@ -593,6 +600,198 @@ namespace ClearDesk
             sizes.Add(baseSize);
             old.Dot.Visibility = current != null && current.IsRunning ? Visibility.Visible : Visibility.Collapsed;
             return current;
+        }
+
+        void ScheduleWindowPreview(Button b)
+        {
+            var entry = b.Tag as DockEntry;
+            if (entry == null || entry.Running == null || entry.Running.Windows.Count < 2)
+            {
+                if (hoverPreviewTimer != null) hoverPreviewTimer.Stop();
+                if (switcher != null && switcher.IsVisible) switcher.ScheduleHide();
+                return;
+            }
+            if (switcher != null && switcher.IsVisible && switcher.CurrentKey == entry.Running.Identity.Key)
+            {
+                switcher.CancelHide();
+                return;
+            }
+            hoverPreviewButton = b;
+            if (hoverPreviewTimer == null)
+            {
+                hoverPreviewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+                hoverPreviewTimer.Tick += delegate
+                {
+                    hoverPreviewTimer.Stop();
+                    if (WasClosed || dragging || transitioning || hoverPreviewButton == null || !hoverPreviewButton.IsMouseOver) return;
+                    var e = hoverPreviewButton.Tag as DockEntry;
+                    if (e != null && e.Running != null && e.Running.Windows.Count > 1)
+                        ShowWindowSwitcher(hoverPreviewButton, e, false);
+                };
+            }
+            hoverPreviewTimer.Stop();
+            hoverPreviewTimer.Start();
+        }
+
+        void ToggleWindowSwitcher(Button b, DockEntry entry)
+        {
+            string key = entry.Running != null && entry.Running.Identity != null ? entry.Running.Identity.Key : entry.PinPath;
+            if (switcher != null && !switcher.WasClosed && (switcher.CurrentKey == key || switcher.RecentlyDismissedFor(key)))
+            {
+                switcher.Dismiss();
+                return;
+            }
+            ShowWindowSwitcher(b, entry, true);
+        }
+
+        void ShowWindowSwitcher(Button b, DockEntry entry, bool activate)
+        {
+            if (switcher == null || switcher.WasClosed) switcher = new DockWindowSwitcher();
+            switcher.ShowFor(this, b, running, entry, activate);
+        }
+
+        void KeepOrAddStartMenu(List<ItemPosition> departing)
+        {
+            var old = departing.FirstOrDefault(item => string.Equals(item.Key, "start-menu", StringComparison.OrdinalIgnoreCase));
+            if (old == null)
+            {
+                AddStartMenuIcon();
+                return;
+            }
+            departing.Remove(old);
+            buttons.Add(old.Button);
+            dots.Add(old.Dot);
+            halos.Add(old.Halo);
+            sizes.Add(baseSize);
+            old.Dot.Visibility = Visibility.Collapsed;
+        }
+
+        void AddStartMenuIcon()
+        {
+            var tile = new Border
+            {
+                Width = 42, Height = 42, CornerRadius = new CornerRadius(11),
+                Background = new LinearGradientBrush(Color.FromArgb(235, 34, 42, 54), Color.FromArgb(235, 20, 26, 36), 90),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255)),
+                BorderThickness = new Thickness(1)
+            };
+            var winGrid = new UniformGrid { Rows = 2, Columns = 2, Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var winBrush = new LinearGradientBrush(Color.FromRgb(102, 210, 255), Color.FromRgb(0, 120, 212), 45);
+            for (int i = 0; i < 4; i++)
+                winGrid.Children.Add(new Border { CornerRadius = new CornerRadius(2), Background = winBrush, Margin = new Thickness(1.2) });
+            tile.Child = winGrid;
+
+            var b = new Button
+            {
+                Template = FluidUI.IconTemplate(),
+                Width = baseSize, Height = baseSize,
+                ToolTip = "开始菜单（左键呼出 Win 开始页 · 右键关机/重启/睡眠）",
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent,
+                Padding = new Thickness(0), Margin = new Thickness(0),
+                Tag = "start-menu",
+                Content = new Viewbox { Child = tile },
+                ContextMenu = StartMenuContextMenu()
+            };
+            ToolTipService.SetInitialShowDelay(b, 550);
+            ToolTipService.SetPlacement(b, PlacementMode.Top);
+            b.Click += delegate
+            {
+                if (dragging) return;
+                if (switcher != null) switcher.Dismiss();
+                EaseHoverOut();
+                Program.OpenStartMenu();
+            };
+            var dot = new Border { Width = 4, Height = 4, CornerRadius = new CornerRadius(2), Background = Brushes.White, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+            var halo = new Border { CornerRadius = new CornerRadius(100), IsHitTestVisible = false, Visibility = Visibility.Collapsed, Opacity = 0, Tag = false };
+            halos.Add(halo);
+            buttons.Add(b);
+            sizes.Add(baseSize);
+            dots.Add(dot);
+            canvas.Children.Add(halo);
+            canvas.Children.Add(b);
+            canvas.Children.Add(dot);
+        }
+
+        ContextMenu StartMenuContextMenu()
+        {
+            var m = new ContextMenu();
+            m.Items.Add(Item("打开开始菜单 (Win)", Program.OpenStartMenu));
+            m.Items.Add(new Separator());
+            m.Items.Add(Item("锁定屏幕", Program.LockScreen));
+            m.Items.Add(Item("睡眠", Program.SleepComputer));
+            m.Items.Add(Item("重启电脑…", () => Program.PowerAction("restart")));
+            m.Items.Add(Item("关机…", () => Program.PowerAction("shutdown")));
+            m.Items.Add(new Separator());
+            m.Items.Add(Item("任务管理器", () => { try { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); } catch (Exception e) { Program.Log(e); } }));
+            m.Items.Add(Item("Windows 设置", () => QuickControlWindow.Open("ms-settings:")));
+            return m;
+        }
+
+        void KeepOrAddControlCenter(List<ItemPosition> departing)
+        {
+            var old = departing.FirstOrDefault(item => string.Equals(item.Key, "control-center", StringComparison.OrdinalIgnoreCase));
+            if (old == null)
+            {
+                AddControlCenterIcon();
+                return;
+            }
+            departing.Remove(old);
+            buttons.Add(old.Button);
+            dots.Add(old.Dot);
+            halos.Add(old.Halo);
+            sizes.Add(baseSize);
+            old.Dot.Visibility = Visibility.Collapsed;
+        }
+
+        void AddControlCenterIcon()
+        {
+            var tile = new Border
+            {
+                Width = 42, Height = 42, CornerRadius = new CornerRadius(11),
+                Background = new LinearGradientBrush(Color.FromArgb(235, 36, 44, 52), Color.FromArgb(235, 22, 27, 32), 90),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255)),
+                BorderThickness = new Thickness(1)
+            };
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            // Top switch pill (knob right, teal active)
+            var topPill = new Border { Width = 24, Height = 10, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Color.FromRgb(32, 134, 152)), Margin = new Thickness(0, 0, 0, 5) };
+            topPill.Child = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1) };
+            // Bottom switch pill (knob left, subtle gray)
+            var botPill = new Border { Width = 24, Height = 10, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)) };
+            botPill.Child = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1) };
+            stack.Children.Add(topPill);
+            stack.Children.Add(botPill);
+            tile.Child = stack;
+
+            var b = new Button
+            {
+                Template = FluidUI.IconTemplate(),
+                Width = baseSize, Height = baseSize,
+                ToolTip = "控制中心",
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent,
+                Padding = new Thickness(0), Margin = new Thickness(0),
+                Tag = "control-center",
+                Content = new Viewbox { Child = tile }
+            };
+            ToolTipService.SetInitialShowDelay(b, 550);
+            ToolTipService.SetPlacement(b, PlacementMode.Top);
+            b.Click += delegate
+            {
+                if (dragging) return;
+                EaseHoverOut();
+                Program.ToggleControlCenter(this, b);
+            };
+            var dot = new Border { Width = 4, Height = 4, CornerRadius = new CornerRadius(2), Background = Brushes.White, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+            var halo = new Border { CornerRadius = new CornerRadius(100), IsHitTestVisible = false, Visibility = Visibility.Collapsed, Opacity = 0, Tag = false };
+            halos.Add(halo);
+            buttons.Add(b);
+            sizes.Add(baseSize);
+            dots.Add(dot);
+            canvas.Children.Add(halo);
+            canvas.Children.Add(b);
+            canvas.Children.Add(dot);
         }
 
         void AddIcon(DockEntry entry)
@@ -653,15 +852,36 @@ namespace ClearDesk
                     dragging = false;
                 }
             };
+            b.MouseEnter += delegate
+            {
+                if (Program.Rendering || dragging || transitioning) return;
+                ScheduleWindowPreview(b);
+            };
+            b.MouseLeave += delegate
+            {
+                if (hoverPreviewTimer != null) hoverPreviewTimer.Stop();
+                if (switcher != null && switcher.IsVisible) switcher.ScheduleHide();
+            };
             b.Click += delegate
             {
                 if (dragging)
                     return;
+                if (hoverPreviewTimer != null) hoverPreviewTimer.Stop();
                 EaseHoverOut();
                 if (entry == null)
+                {
+                    if (switcher != null) switcher.Dismiss();
                     Program.Launchpad();
+                }
+                else if (entry.Running != null && entry.Running.Windows.Count > 1)
+                {
+                    ToggleWindowSwitcher(b, entry);
+                }
                 else
+                {
+                    if (switcher != null) switcher.Dismiss();
                     running.ActivateOrLaunch(entry);
+                }
                 if (!IsVisible || transitioning)
                     return;
                 var bounce = new TranslateTransform();

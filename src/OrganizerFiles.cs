@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -6,6 +7,86 @@ using System.Windows.Controls;
 
 namespace ClearDesk
 {
+    internal static class DesktopClassifier
+    {
+        static readonly HashSet<string> AppExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".exe", ".appref-ms", ".url", ".msi", ".bat", ".cmd", ".com", ".msc", ".cpl", ".vbs", ".ps1"
+        };
+        static readonly HashSet<string> LinkTargetAppExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "", ".exe", ".appref-ms", ".msi", ".bat", ".cmd", ".com", ".msc", ".cpl", ".vbs", ".ps1", ".pyw", ".jar"
+        };
+        static readonly HashSet<string> TempDownloadExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".crdownload", ".part", ".opdownload", ".tmp"
+        };
+        static readonly object CacheLock = new object();
+        static readonly Dictionary<string, Tuple<DateTime, bool>> LnkCache = new Dictionary<string, Tuple<DateTime, bool>>(StringComparer.OrdinalIgnoreCase);
+
+        internal static bool IsTempDownload(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            return TempDownloadExts.Contains(Path.GetExtension(path));
+        }
+
+        internal static string NormalizeFilter(string filter)
+        {
+            if (string.Equals(filter, "apps", StringComparison.OrdinalIgnoreCase)) return "apps";
+            if (string.Equals(filter, "files", StringComparison.OrdinalIgnoreCase)) return "files";
+            return "all";
+        }
+
+        internal static bool Matches(string path, string filter)
+        {
+            string f = NormalizeFilter(filter);
+            if (f == "all") return true;
+            bool app = IsApp(path);
+            return f == "apps" ? app : !app;
+        }
+
+        internal static bool IsApp(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            if (SystemItems.IsSystem(path)) return true;
+            if (Directory.Exists(path)) return false;
+            string ext = Path.GetExtension(path);
+            if (AppExts.Contains(ext)) return true;
+            if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+                return IsAppShortcut(path);
+            return false;
+        }
+
+        static bool IsAppShortcut(string path)
+        {
+            DateTime mtime = DateTime.MinValue;
+            try { mtime = File.GetLastWriteTimeUtc(path); } catch { }
+            lock (CacheLock)
+            {
+                Tuple<DateTime, bool> cached;
+                if (LnkCache.TryGetValue(path, out cached) && cached.Item1 == mtime)
+                    return cached.Item2;
+            }
+            bool isApp = true;
+            try
+            {
+                string target = AdminRun.ShortcutTarget(path);
+                if (!string.IsNullOrEmpty(target) && !target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Directory.Exists(target)) isApp = false;
+                    else isApp = LinkTargetAppExts.Contains(Path.GetExtension(target));
+                }
+            }
+            catch { isApp = true; }
+            lock (CacheLock)
+            {
+                if (LnkCache.Count > 512) LnkCache.Clear();
+                LnkCache[path] = Tuple.Create(mtime, isApp);
+            }
+            return isApp;
+        }
+    }
+
     internal static class OrganizerFiles
     {
         internal static string Folder(BoxData box)

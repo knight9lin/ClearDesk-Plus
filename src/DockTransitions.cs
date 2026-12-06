@@ -30,6 +30,13 @@ namespace ClearDesk
             return entry == null ? "launchpad" : entry.Pinned ? "pin:" + entry.PinPath : "running:" + entry.Identity.Key;
         }
 
+        static string ButtonKey(Button button)
+        {
+            string special = button.Tag as string;
+            if (!string.IsNullOrEmpty(special)) return special;
+            return ItemKey(button.Tag as DockEntry);
+        }
+
         List<ItemPosition> CaptureItems()
         {
             var result = new List<ItemPosition>();
@@ -38,7 +45,7 @@ namespace ClearDesk
                 var entry = buttons[i].Tag as DockEntry;
                 result.Add(new ItemPosition
                 {
-                    Key = ItemKey(entry),
+                    Key = ButtonKey(buttons[i]),
                     Button = buttons[i],
                     Dot = dots[i],
                     Halo = halos[i],
@@ -59,11 +66,11 @@ namespace ClearDesk
             var keys = new[]
             {
                 "launchpad"
-            }.Concat(entries.Select(ItemKey));
+            }.Concat(entries.Select(ItemKey)).Concat(new[] { "start-menu", "control-center" });
             var runningStates = new[]
             {
                 false
-            }.Concat(entries.Select(e => e.IsRunning));
+            }.Concat(entries.Select(e => e.IsRunning)).Concat(new[] { false, false });
             return !previous.Select(p => p.Key).SequenceEqual(keys, StringComparer.OrdinalIgnoreCase) || !previous.Select(p => p.Running).SequenceEqual(runningStates) || Math.Abs(previous[0].Size - baseSize) > .1;
         }
 
@@ -208,7 +215,7 @@ namespace ClearDesk
             for (int i = 0; i < dots.Count; i++)
             {
                 ClearAnimations(dots[i]);
-                dots[i].Visibility = i > 0 && entries[i - 1].IsRunning ? Visibility.Visible : Visibility.Collapsed;
+                dots[i].Visibility = i > 0 && i <= entries.Count && entries[i - 1].IsRunning ? Visibility.Visible : Visibility.Collapsed;
             }
 
             ClearAnimations(plate);

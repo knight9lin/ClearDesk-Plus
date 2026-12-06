@@ -20,7 +20,10 @@ namespace ClearDesk
         readonly TextBox search;
         readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
         readonly Button foldButton;
+        readonly Button backButton;
         Button searchButton;
+        string activeCategory;
+        string activeCategoryTitle;
         internal const double MinW = 120, MinH = 96, CompactW = 240, MinSearchW = 200;      // 2.3.1: as small as the folder widget; below CompactW the header is thin and the tiles smaller
         MenuItem searchItem;
         internal bool Compact { get { return Width < CompactW; } }
@@ -29,6 +32,7 @@ namespace ClearDesk
         DispatcherTimer debounce;
         bool searchOpen;
         List<string> all = new List<string>();
+        List<string> filtered = new List<string>();
         public OrganizerWindow(BoxData state) : base(state, state.Title)
         {
             Root.Children.Remove(Layout);
@@ -109,6 +113,27 @@ namespace ClearDesk
             };
             DockPanel.SetDock(searchBox, Dock.Right);
             Header.Children.Add(searchBox);
+            backButton = new Button
+            {
+                Template = FluidUI.IconTemplate(),
+                Content = new Border
+                {
+                    CornerRadius = new CornerRadius(13),
+                    Padding = new Thickness(9, 3, 10, 3),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    Background = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255)),
+                    BorderThickness = new Thickness(1),
+                    Child = Program.Text("← 返回", 11.5)
+                },
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                ToolTip = "返回全部分类文件夹（也可按 Esc / Backspace）"
+            };
+            backButton.Click += delegate { ExitCategory(); };
+            DockPanel.SetDock(backButton, Dock.Left);
+            Header.Children.Add(backButton);
             Header.Children.Add(Heading);
             chrome.Children.Add(Header);
             searchButton.Click += delegate { ToggleSearch(); };
@@ -123,14 +148,35 @@ namespace ClearDesk
                     search.Text = "";
                     searchOpen = false;
                     searchBox.BeginAnimation(WidthProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)));
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Enter)
+                {
+                    if (filtered.Count > 0)
+                    {
+                        string target = filtered[0];
+                        search.Text = "";
+                        searchOpen = false;
+                        searchBox.BeginAnimation(WidthProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)));
+                        Program.OpenItem(target);
+                    }
+                    e.Handled = true;
                 }
             };
             items.Margin = new Thickness(14, 0, 14, 0);
             Grid.SetRow(items, 1);
             chrome.Children.Add(items);
-            items.Open = Program.OpenItem;
+            items.Open = OpenEntry;
             items.MenuFor = ItemMenu;
             items.Reorder = Reorder;
+            PreviewKeyDown += delegate (object s, KeyEventArgs e)
+            {
+                if (activeCategory != null && !searchOpen && (e.Key == Key.Escape || e.Key == Key.Back))
+                {
+                    ExitCategory();
+                    e.Handled = true;
+                }
+            };
             AddResizeGrip(HorizontalAlignment.Right, VerticalAlignment.Stretch, 8, double.NaN, Cursors.SizeWE, true, false);
             AddResizeGrip(HorizontalAlignment.Stretch, VerticalAlignment.Bottom, double.NaN, 8, Cursors.SizeNS, false, true);
             AddResizeGrip(HorizontalAlignment.Right, VerticalAlignment.Bottom, 18, 18, Cursors.SizeNWSE, true, true);
@@ -174,12 +220,16 @@ namespace ClearDesk
             systemMenu.SubmenuOpened += delegate { FillSystemMenu(); };
             FillSystemMenu();
             ContextMenu.Items.Insert(6, systemMenu);
+            filterMenu = new MenuItem { Header = "桌面自动分类" };
+            filterMenu.SubmenuOpened += delegate { FillFilterMenu(); };
+            FillFilterMenu();
+            ContextMenu.Items.Insert(7, filterMenu);
             edgeItem = new MenuItem { Header = "贴边隐藏", IsCheckable = true, IsChecked = State.EdgeHide, ToolTip = "拖到屏幕边缘后自动缩进，只露出一条细边；鼠标移上去滑出，移开 0.6 秒后收回" };
             edgeItem.Click += delegate { SetEdgeHide(edgeItem.IsChecked); };
-            ContextMenu.Items.Insert(7, edgeItem);
+            ContextMenu.Items.Insert(8, edgeItem);
             searchItem = new MenuItem { Header = "显示搜索", IsCheckable = true, IsChecked = !Program.S.HideSearch, ToolTip = "收纳格和启动台的搜索框；隐藏后标题栏更窄，收纳格可以缩得更小（设置里也有这个开关）" };
             searchItem.Click += delegate { Program.SetSearchHidden(!searchItem.IsChecked); };
-            ContextMenu.Items.Insert(8, searchItem);
+            ContextMenu.Items.Insert(9, searchItem);
             if (State.EdgeHide) Loaded += delegate { SetEdgeHide(true); };
             Tick(3000, CheckRecycleBin);
             var create = new MenuItem { Header = "新建" };
@@ -226,7 +276,7 @@ namespace ClearDesk
                 chrome.RowDefinitions[2].Height = new GridLength(c ? 8 : 14);
                 Header.Margin = c ? new Thickness(10, 0, 6, 0) : new Thickness(22, 0, 16, 0);
                 Heading.FontSize = c ? 12 : 13;
-                Heading.Text = (c ? "" : "▦   ") + State.Title;
+                UpdateHeadingText();
                 items.Margin = c ? new Thickness(6, 0, 6, 0) : new Thickness(14, 0, 14, 0);
                 foldButton.Width = c ? 24 : 28; foldButton.Height = c ? 26 : 30;
                 Frame.CornerRadius = new CornerRadius(c ? 14 : 22);
@@ -377,7 +427,56 @@ namespace ClearDesk
             Root.Children.Add(grip);
         }
 
-        MenuItem systemMenu; bool? binFull;
+        MenuItem systemMenu, filterMenu; bool? binFull;
+
+        void FillFilterMenu()
+        {
+            if (filterMenu == null) return;
+            filterMenu.Items.Clear();
+            string cur = State.Desktop ? DesktopClassifier.NormalizeFilter(State.DesktopFilter) : "off";
+            var byCat = Item("按软件类型自动分文件夹（开发 / 游戏 / 办公…）", delegate
+            {
+                State.GroupByCategory = !State.GroupByCategory;
+                activeCategory = null;
+                Program.Save();
+                Filter();
+                FillFilterMenu();
+            }, State.GroupByCategory);
+            filterMenu.Items.Add(byCat);
+            filterMenu.Items.Add(Item("立即重新扫描并分类", delegate
+            {
+                activeCategory = null;
+                AppCategorizer.ClearCacheAndReclassify();
+                Refresh();
+            }));
+            filterMenu.Items.Add(new Separator());
+            filterMenu.Items.Add(Item("仅软件（程序与快捷方式）", delegate { SetDesktopFilter(true, "apps"); }, cur == "apps"));
+            filterMenu.Items.Add(Item("仅文件与文件夹（新建 / 下载）", delegate { SetDesktopFilter(true, "files"); }, cur == "files"));
+            filterMenu.Items.Add(Item("全部桌面项目", delegate { SetDesktopFilter(true, "all"); }, cur == "all"));
+            filterMenu.Items.Add(Item("关闭桌面同步（仅手动拖入）", delegate { SetDesktopFilter(false, ""); }, cur == "off"));
+            filterMenu.Items.Add(new Separator());
+            if (cur == "all")
+                filterMenu.Items.Add(Item("一键拆分为「桌面软件」和「桌面文件」", delegate { Program.SplitDesktopBoxes(State); }));
+            filterMenu.Items.Add(Item("一键按软件类型拆分为多个桌面收纳格", delegate { Program.SplitAppCategoryBoxes(State); }));
+        }
+
+        void SetDesktopFilter(bool desktop, string filter)
+        {
+            State.Desktop = desktop;
+            State.DesktopFilter = desktop ? filter : "";
+            if (desktop && (filter == "apps" || filter == "files"))
+                State.Items.RemoveAll(p => !DesktopClassifier.Matches(p, filter));
+            Program.Save();
+            ApplyDesktopFilter();
+        }
+
+        internal void ApplyDesktopFilter()
+        {
+            StopWatch();
+            Watch();
+            Refresh();
+            FillFilterMenu();
+        }
 
         void FillSystemMenu()
         {
@@ -423,18 +522,108 @@ namespace ClearDesk
 
         void Refresh()
         {
-            all = State.Items.Concat(State.Desktop ? Program.DesktopItems().Concat(SystemItems.OnDesktop()) : Enumerable.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).Where(p => !State.Excluded.Contains(p)).ToList();
+            string filter = DesktopClassifier.NormalizeFilter(State.DesktopFilter);
+            IEnumerable<string> saved = Program.Preview
+                ? State.Items
+                : State.Items.Where(p => SystemItems.IsSystem(p) || p.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || p.StartsWith("http", StringComparison.OrdinalIgnoreCase) || File.Exists(p) || Directory.Exists(p));
+            if (State.Desktop && filter != "all")
+                saved = saved.Where(p => DesktopClassifier.Matches(p, filter));
+            IEnumerable<string> desktopItems = State.Desktop
+                ? Program.DesktopItems().Concat(SystemItems.OnDesktop()).Where(p => DesktopClassifier.Matches(p, filter))
+                : Enumerable.Empty<string>();
+            all = saved.Concat(desktopItems).Distinct(StringComparer.OrdinalIgnoreCase).Where(p => !State.Excluded.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (State.Desktop && filter == "apps")
+                all = AppCategorizer.DeduplicateShortcuts(all);
+            if (!string.IsNullOrWhiteSpace(State.CategoryFilter))
+                all = all.Where(p => string.Equals(AppCategorizer.Classify(p), State.CategoryFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+            Filter();
+        }
+
+        void OpenEntry(string path)
+        {
+            if (AppCategorizer.IsVirtualCategory(path))
+            {
+                activeCategory = AppCategorizer.ParseCategoryId(path);
+                items.ResetScroll();
+                Filter();
+                return;
+            }
+            Program.OpenItem(path);
+        }
+
+        void ExitCategory()
+        {
+            if (activeCategory == null) return;
+            activeCategory = null;
+            activeCategoryTitle = null;
+            items.ResetScroll();
+            Filter();
+        }
+
+        void UpdateHeadingText()
+        {
+            bool c = Compact;
+            if (activeCategory != null && !string.IsNullOrEmpty(activeCategoryTitle) && (search == null || string.IsNullOrEmpty(search.Text)))
+            {
+                Heading.Text = activeCategoryTitle;
+                if (backButton != null) backButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                Heading.Text = (c ? "" : "▦   ") + State.Title;
+                if (backButton != null) backButton.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        internal void RefreshCategories()
+        {
             Filter();
         }
 
         void Filter()
         {
-            items.SetItems(all.Where(p => Program.DisplayName(p).IndexOf(search.Text ?? "", StringComparison.CurrentCultureIgnoreCase) >= 0), State.List);
+            string q = (search.Text ?? "").Trim();
+            if (q.Length > 0)
+            {
+                filtered = all.Where(p => Program.DisplayName(p).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+                UpdateHeadingText();
+                items.SetItems(filtered, State.List);
+                return;
+            }
+
+            if (State.GroupByCategory)
+            {
+                var groups = AppCategorizer.BuildGroups(all, State.Id ?? "box");
+                if (activeCategory != null)
+                {
+                    var match = groups.FirstOrDefault(g => string.Equals(g.Id, activeCategory, StringComparison.OrdinalIgnoreCase));
+                    if (match != null && match.Items.Count > 0)
+                    {
+                        activeCategoryTitle = match.Name + " (" + match.Items.Count + ")";
+                        filtered = match.Items.ToList();
+                        UpdateHeadingText();
+                        items.SetItems(filtered, State.List);
+                        return;
+                    }
+                    activeCategory = null;
+                    activeCategoryTitle = null;
+                }
+                filtered = groups.Select(g => g.VirtualPath).ToList();
+                UpdateHeadingText();
+                items.SetItems(filtered, State.List);
+                return;
+            }
+
+            activeCategory = null;
+            activeCategoryTitle = null;
+            UpdateHeadingText();
+            filtered = all.ToList();
+            items.SetItems(filtered, State.List);
         }
 
         void Reorder(string from, string to)
         {
-            if (from == to)
+            if (from == to || AppCategorizer.IsVirtualCategory(from) || AppCategorizer.IsVirtualCategory(to))
                 return;
             var order = all.ToList();
             order.Remove(from);
@@ -462,6 +651,23 @@ namespace ClearDesk
         ContextMenu ItemMenu(string path)
         {
             var menu = new ContextMenu();
+            if (AppCategorizer.IsVirtualCategory(path))
+            {
+                string cid = AppCategorizer.ParseCategoryId(path);
+                menu.Items.Add(Item("打开分类文件夹", delegate { OpenEntry(path); }));
+                menu.Items.Add(Item("拆出为独立桌面收纳格", delegate { Program.CreateCategoryBox(State, cid); }));
+                menu.Items.Add(new Separator());
+                menu.Items.Add(Item("切换为平铺显示全部项目", delegate
+                {
+                    State.GroupByCategory = false;
+                    activeCategory = null;
+                    Program.Save();
+                    Filter();
+                    FillFilterMenu();
+                }));
+                return menu;
+            }
+
             menu.Items.Add(Item("打开", delegate
             {
                 Program.OpenItem(path);
@@ -474,6 +680,8 @@ namespace ClearDesk
                 menu.Opened += delegate { empty.IsEnabled = SystemItems.RecycleBinFull(); };
                 menu.Items.Add(empty);
             }
+            if (DesktopClassifier.IsApp(path))
+                menu.Items.Add(AppCategorizer.BuildMoveCategoryMenu(this, path));
             if (!SystemItems.IsSystem(path)) menu.Items.Add(Item("固定到 Dock", delegate
             {
                 if (!Program.S.Pins.Contains(path))
@@ -498,7 +706,7 @@ namespace ClearDesk
         internal void SetTitle(string title)
         {
             State.Title = title;
-            Heading.Text = (Compact ? "" : "▦   ") + title;
+            UpdateHeadingText();
             Title = "ClearDesk · " + title;
         }
 
@@ -538,9 +746,19 @@ namespace ClearDesk
             dialog.ShowDialog();
         }
 
+        void StopWatch()
+        {
+            if (debounce != null) debounce.Stop();
+            foreach (var watcher in watchers)
+                try { watcher.Dispose(); } catch { }
+            watchers.Clear();
+        }
+
         void Watch()
         {
             if (!State.Desktop)
+                return;
+            if (watchers.Count > 0)
                 return;
             debounce = new DispatcherTimer
             {

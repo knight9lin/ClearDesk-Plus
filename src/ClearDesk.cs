@@ -23,6 +23,9 @@ namespace ClearDesk
         public double X = 20, Y = 20, Width = 520, Height = 360;
         public bool MaterialSelected = false;
         public bool Locked = false, Collapsed = false, List = false, Desktop = false, Enabled = true;
+        public string DesktopFilter = "";  // "" / "all" = 全部桌面项, "apps" = 仅软件, "files" = 仅文件与文件夹
+        public bool GroupByCategory = false; // 自动按软件类型（开发工具/游戏娱乐/社交办公等）归入虚拟文件夹
+        public string CategoryFilter = "";   // 非空时仅显示指定软件分类（用于拆出独立分类收纳格）
         public bool EdgeHide = false;      // 2.3.0: 贴边隐藏 (per organizer, off by default)
         public string Material = "liquid";
         public double Scale = 1;
@@ -62,6 +65,8 @@ namespace ClearDesk
         public List<string> ToolWidgets = new List<string>();   // 2.2.0: which of the new widgets are on
         public List<string> LaunchpadItems = new List<string>();
         public List<string> LaunchpadHidden = new List<string>();   // 2.2.9: entries removed from the launchpad (only hidden)
+        public bool LaunchpadGroupByCategory = true;
+        public Dictionary<string, string> AppCategoryOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public int IdleSeconds = 20, DockSize = 48, AnimationMs = 400;
         public double DockOffset = 12;
         public string MusicSource = "auto";
@@ -97,6 +102,7 @@ namespace ClearDesk
         public static DesktopServices Services;
         public static bool Preview = false, Quitting = false, Rendering = false;
         static LaunchpadWindow launchpad;
+        static ControlCenterPopup controlCenter;
         static Mutex mutex;
         static Forms.NotifyIcon tray;
         static Window settings;
@@ -230,10 +236,6 @@ namespace ClearDesk
             if (!Preview && args.Contains("--startup")) { try { StartupGate.WaitForShell(); } catch (Exception e) { Log(e); } }
             Directory.CreateDirectory(Data);
             Load();
-            if (!Preview)
-            {
-                try { var startup = new StartupManager(); if (startup.Heal()) LogText(startup.Log); } catch (Exception e) { Log(e); }
-            }
             // GPU rendering maps D3D/driver heaps (~150-170 MB private on iGPUs) for a
             // handful of small, mostly static widgets. Default to software rendering.
             if (!S.GpuRendering && Environment.GetEnvironmentVariable("CLEARDESK_GPU") != "1")
@@ -251,6 +253,11 @@ namespace ClearDesk
             // 2.2.4: Windows logoff / shutdown / restart and any other way out: the unsaved changes are written first
             App.SessionEnding += delegate { FlushSave(); };
             AppDomain.CurrentDomain.ProcessExit += delegate { FlushSave(); };
+            AppDomain.CurrentDomain.UnhandledException += delegate (object s, UnhandledExceptionEventArgs ue)
+            {
+                try { Log(ue.ExceptionObject as Exception); } catch { }
+                try { TopTaskbar.Restore(); } catch { }
+            };
             try { Microsoft.Win32.SystemEvents.SessionEnding += delegate { FlushSave(); }; } catch { }
             App.Exit += delegate
             {
@@ -296,8 +303,12 @@ namespace ClearDesk
             {
                 InstancePipe.Listen(HandleRemote);
                 try { rightClicks = new RightClickTracker(); } catch (Exception e) { Log(e); }   // 2.2.1: new widgets appear where the desktop was right-clicked
-                DesktopMenu.Sync();
-                ModernMenu.RepairIfMoved();
+                Task.Run(delegate
+                {
+                    try { var startup = new StartupManager(); if (startup.Heal()) LogText(startup.Log); startup.SyncFastTask(); } catch (Exception e) { Log(e); }
+                    try { DesktopMenu.Sync(); } catch (Exception e) { Log(e); }
+                    try { ModernMenu.RepairIfMoved(); } catch (Exception e) { Log(e); }
+                });
             }
             // 2.1.0: online update — report the last update, undo an interrupted one, then check in the background (delayed, ~every 12 h)
             if (!Preview || args.Contains("--update-e2e"))
@@ -476,7 +487,10 @@ namespace ClearDesk
             if (S.RemindAfter == null) S.RemindAfter = "";
             if (S.UpdateRedirect == null) S.UpdateRedirect = "";
             if (S.Boxes.Count == 0)
-                S.Boxes.Add(new BoxData { Desktop = true });
+            {
+                S.Boxes.Add(new BoxData { Title = "桌面软件", Desktop = true, DesktopFilter = "apps", GroupByCategory = true, X = 24, Y = 24, Width = 440, Height = 340 });
+                S.Boxes.Add(new BoxData { Title = "桌面文件", Desktop = true, DesktopFilter = "files", X = 480, Y = 24, Width = 440, Height = 340 });
+            }
             S.IdleSeconds = Math.Max(3, Math.Min(600, S.IdleSeconds));
             S.DockSize = Math.Max(32, Math.Min(72, S.DockSize));
             S.AnimationMs = Math.Max(150, Math.Min(900, S.AnimationMs));
@@ -484,6 +498,20 @@ namespace ClearDesk
             {
                 // 2.2.4: widget keys are case-insensitive and lower-case; numbers JSON cannot carry are repaired
                 S.ConfigVersion = 6;
+            }
+            if (S.ConfigVersion < 7)
+            {
+                S.LaunchpadGroupByCategory = true;
+                foreach (var b in S.Boxes)
+                {
+                    if (b != null && b.Desktop && string.Equals(b.DesktopFilter, "apps", StringComparison.OrdinalIgnoreCase))
+                    {
+                        b.GroupByCategory = true;
+                        b.Collapsed = false;
+                    }
+                }
+                S.ConfigVersion = 7;
+                dirty = true;
             }
             ConfigStore.Migrate(S);
             if (ConfigStore.Sanitize(S)) { LogText("设置里有无效的位置/大小数值，已修复（无法修复的组件回到默认位置）。"); dirty = true; }
@@ -604,7 +632,7 @@ namespace ClearDesk
             )
                 try
                 {
-                    all.AddRange(Directory.GetFileSystemEntries(d).Where(p => !Path.GetFileName(p).StartsWith("~$") && !Path.GetFileName(p).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) && (File.GetAttributes(p) & (FileAttributes.Hidden | FileAttributes.System)) == 0));
+                    all.AddRange(Directory.GetFileSystemEntries(d).Where(p => !Path.GetFileName(p).StartsWith("~$") && !Path.GetFileName(p).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) && !DesktopClassifier.IsTempDownload(p) && (File.GetAttributes(p) & (FileAttributes.Hidden | FileAttributes.System)) == 0));
                 }
                 catch
                 {
@@ -615,6 +643,7 @@ namespace ClearDesk
 
         public static string DisplayName(string p)
         {
+            if (AppCategorizer.IsVirtualCategory(p)) return AppCategorizer.DisplayLabel(p);
             string system = SystemItems.NameOf(p); if (system != null) return system;
             string ext = Path.GetExtension(p);
             return ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase) || ext.Equals(".url", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(p) : Path.GetFileName(p);
@@ -786,6 +815,7 @@ namespace ClearDesk
         {
             Quitting = true;
             try { Save(); } catch (Exception e) { Log(e); }
+            try { if (controlCenter != null && !controlCenter.WasClosed) controlCenter.Close(); } catch (Exception e) { Log(e); }
             try { foreach (var w in windows.ToArray()) w.Close(); } catch (Exception e) { Log(e); }      // 2.3.5: whatever happens above, the exit handler (icons, taskbar, flyout) must run
             App.Shutdown();
         }
@@ -932,6 +962,116 @@ namespace ClearDesk
             w.Show();
         }
 
+        internal static void SplitDesktopBoxes(BoxData source)
+        {
+            if (source == null) return;
+            source.Desktop = true;
+            source.DesktopFilter = "apps";
+            source.GroupByCategory = true;
+            source.CategoryFilter = "";
+            source.Title = "桌面软件";
+            source.Items.RemoveAll(p => !DesktopClassifier.Matches(p, "apps"));
+            var filesBox = new BoxData
+            {
+                Title = "桌面文件",
+                Desktop = true,
+                DesktopFilter = "files",
+                X = source.X,
+                Y = source.Y + Math.Max(OrganizerWindow.MinH, source.Height) + 12,
+                Width = source.Width,
+                Height = source.Height,
+                Material = source.Material,
+                MaterialSelected = source.MaterialSelected,
+                List = source.List
+            };
+            var wa = SystemParameters.WorkArea;
+            if (filesBox.Y + filesBox.Height > wa.Bottom - 20)
+            {
+                filesBox.Y = source.Y;
+                filesBox.X = source.X >= wa.Left + wa.Width / 2 ? Math.Max(wa.Left + 12, source.X - filesBox.Width - 12) : Math.Min(wa.Right - filesBox.Width - 12, source.X + source.Width + 12);
+            }
+            S.Boxes.Add(filesBox);
+            Save();
+            var existing = windows.OfType<OrganizerWindow>().FirstOrDefault(w => w.ExportName == source.Id && !w.WasClosed);
+            if (existing != null)
+            {
+                existing.SetTitle(source.Title);
+                existing.ApplyDesktopFilter();
+            }
+            AddWindow(new OrganizerWindow(filesBox));
+        }
+
+        internal static void CreateCategoryBox(BoxData source, string categoryId)
+        {
+            if (string.IsNullOrWhiteSpace(categoryId)) return;
+            string title = AppCategorizer.CategoryName(categoryId);
+            var existing = S.Boxes.FirstOrDefault(x => x.Enabled && string.Equals(x.CategoryFilter, categoryId, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                existing.Collapsed = false;
+                Save();
+                Rebuild();
+                return;
+            }
+            var wa = SystemParameters.WorkArea;
+            int offset = S.Boxes.Count(x => !string.IsNullOrEmpty(x.CategoryFilter));
+            double w = 360, h = 280;
+            double x = Math.Min(wa.Right - w - 16, (source != null ? source.X + 40 : wa.Left + 60) + (offset % 4) * 34);
+            double y = Math.Min(wa.Bottom - h - 90, (source != null ? source.Y + 40 : wa.Top + 60) + (offset % 4) * 34);
+            var box = new BoxData
+            {
+                Title = title,
+                Desktop = true,
+                DesktopFilter = "apps",
+                GroupByCategory = false,
+                CategoryFilter = categoryId,
+                X = Math.Max(wa.Left + 12, x),
+                Y = Math.Max(wa.Top + 12, y),
+                Width = w,
+                Height = h,
+                Material = source != null ? source.Material : "liquid",
+                MaterialSelected = source != null && source.MaterialSelected
+            };
+            S.Boxes.Add(box);
+            Save();
+            AddWindow(new OrganizerWindow(box));
+        }
+
+        internal static void SplitAppCategoryBoxes(BoxData source)
+        {
+            var appItems = DesktopItems().Concat(SystemItems.OnDesktop()).Where(p => DesktopClassifier.Matches(p, "apps")).ToList();
+            var groups = AppCategorizer.BuildGroups(appItems, "split");
+            if (groups.Count == 0) return;
+            var wa = SystemParameters.WorkArea;
+            double boxW = 340, boxH = 250, gap = 14;
+            int cols = Math.Max(1, (int)((wa.Width - 40) / (boxW + gap)));
+            if (source != null) source.Enabled = false;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                var g = groups[i];
+                if (S.Boxes.Any(x => x.Enabled && string.Equals(x.CategoryFilter, g.Id, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                int col = i % cols, row = i / cols;
+                var box = new BoxData
+                {
+                    Title = g.Name,
+                    Desktop = true,
+                    DesktopFilter = "apps",
+                    GroupByCategory = false,
+                    CategoryFilter = g.Id,
+                    X = wa.Left + 20 + col * (boxW + gap),
+                    Y = Math.Min(wa.Bottom - boxH - 90, wa.Top + 20 + row * (boxH + gap)),
+                    Width = boxW,
+                    Height = boxH,
+                    Material = source != null ? source.Material : "liquid",
+                    MaterialSelected = source != null && source.MaterialSelected
+                };
+                S.Boxes.Add(box);
+            }
+            Save();
+            Rebuild();
+        }
+
         public static void NewBox() { NewBox(PlaceMode.Default); }
         public static void NewBox(PlaceMode mode)
         {
@@ -991,6 +1131,65 @@ namespace ClearDesk
         {
             foreach (var w in windows.OfType<DockWindow>().ToArray())
                 w.Rebuild();
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool LockWorkStation();
+
+        public static void OpenStartMenu()
+        {
+            if (controlCenter != null && !controlCenter.WasClosed && controlCenter.IsVisible)
+                controlCenter.Dismiss();
+            Task.Run(() =>
+            {
+                Thread.Sleep(45);
+                const byte VK_LWIN = 0x5B;
+                const uint KEYEVENTF_KEYUP = 0x0002;
+                keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
+                Thread.Sleep(20);
+                keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            });
+        }
+
+        public static void LockScreen()
+        {
+            try { LockWorkStation(); } catch (Exception e) { Log(e); }
+        }
+
+        public static void SleepComputer()
+        {
+            try { Forms.Application.SetSuspendState(Forms.PowerState.Suspend, false, false); } catch (Exception e) { Log(e); }
+        }
+
+        public static void PowerAction(string mode)
+        {
+            bool restart = mode == "restart";
+            string label = restart ? "重启电脑" : "关闭电脑";
+            if (MessageBox.Show("确定要立即" + label + "吗？", "ClearDesk · 电源", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+            try
+            {
+                Process.Start(new ProcessStartInfo("shutdown.exe", restart ? "/r /t 0" : "/s /t 0")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                });
+            }
+            catch (Exception e) { Log(e); }
+        }
+
+        public static void ToggleControlCenter(DockWindow dock = null, FrameworkElement anchor = null)
+        {
+            if (controlCenter != null && !controlCenter.WasClosed)
+            {
+                if (controlCenter.IsVisible) { controlCenter.Dismiss(); return; }
+                if (controlCenter.RecentlyDismissed) return;
+            }
+            else
+            {
+                controlCenter = new ControlCenterPopup();
+            }
+            controlCenter.ShowAbove(dock ?? windows.OfType<DockWindow>().FirstOrDefault(w => !w.WasClosed), anchor);
         }
 
         public static void Launchpad()

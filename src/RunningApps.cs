@@ -554,9 +554,20 @@ namespace ClearDesk
             return sent;
         }
 
+        internal bool CloseSingleWindow(RunningApp app, IntPtr window)
+        {
+            if (app == null || window == IntPtr.Zero) return false;
+            uint pid; Native.GetWindowThreadProcessId(window, out pid);
+            if (pid == ownPid || !MatchesWindow(app, window, Ops)) return false;
+            if (!string.IsNullOrEmpty(app.Identity.Exe) && !string.Equals(ProcessTree.ExeOf(pid), app.Identity.Exe, StringComparison.OrdinalIgnoreCase)) return false;
+            return Native.PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero);
+        }
+
         internal async void ActivateWindow(RunningApp app, IntPtr window)
         {
             if (app == null) return;
+            app.Preferred = window;
+            if (app.Identity != null && !string.IsNullOrEmpty(app.Identity.Key)) recent[app.Identity.Key] = window;
             try
             {
                 var result = await Task.Run(() => !disposed && app.Windows.Contains(window) && MatchesWindow(app, window, WinOps.Instance)

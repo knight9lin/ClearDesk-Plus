@@ -92,7 +92,15 @@ namespace ClearDesk
         internal static bool IsCached(string key) { return cache.ContainsKey(key); }
         internal static void Reset() { cache.Clear(); pending.Clear(); FailedLookups = 0; Retries = 0; }
 
-        public static void Bind(Image control, string path) { BindWith(control, path, () => Native.Icon(path), null); }
+        public static void Bind(Image control, string path)
+        {
+            if (AppCategorizer.IsVirtualCategory(path))
+            {
+                BindWith(control, path, () => AppCategorizer.RenderFolderIcon(path), AppCategorizer.DisplayLabel(path));
+                return;
+            }
+            BindWith(control, path, () => Native.Icon(path), null);
+        }
 
         /// <summary>Shows the icon for <paramref name="key"/>; <paramref name="resolve"/> runs on the worker thread and returns null when it fails.</summary>
         public static void BindWith(Image control, string key, Func<ImageSource> resolve, string fallbackName)

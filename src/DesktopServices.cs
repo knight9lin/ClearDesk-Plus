@@ -34,6 +34,7 @@ namespace ClearDesk
         RestoreState restore = new RestoreState();
         string recovery;
         Process guardian;
+        int externalGuardianPid;
         TaskbarService taskbar = new TaskbarService();
         bool taskbarActive;
         Animator animator = new Animator();
@@ -52,7 +53,59 @@ namespace ClearDesk
             restore.IconHandle = h.ToInt64();
             restore.IconsVisible = DesktopIcons.WantedVisible;      // 2.3.1: never the live state (another ClearDesk may have hidden the icons): that put "hidden" back on exit
             WriteRecovery();
-            guardian = Process.Start(new ProcessStartInfo(Path.Combine(Program.Base, "ClearDesk.exe"), "--guard " + Process.GetCurrentProcess().Id + " \"" + recovery + "\"") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden });
+            int me = Process.GetCurrentProcess().Id;
+            guardian = Process.Start(new ProcessStartInfo(Path.Combine(Program.Base, "ClearDesk.exe"), "--guard " + me + " \"" + recovery + "\"") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden });
+            StartDetachedTaskbarGuard(me, recovery);
+        }
+
+        void StartDetachedTaskbarGuard(int pid, string recoveryPath)
+        {
+            try
+            {
+                string src = Path.Combine(Program.Base, "TaskbarRecoveryHost.exe");
+                if (!File.Exists(src)) return;
+                string host = Path.Combine(Program.Data, "TaskbarRecoveryHost.exe");
+                try
+                {
+                    Directory.CreateDirectory(Program.Data);
+                    if (!File.Exists(host) || File.GetLastWriteTimeUtc(src) != File.GetLastWriteTimeUtc(host))
+                        File.Copy(src, host, true);
+                }
+                catch { host = src; }
+
+                string cmd = "\"" + host + "\" " + pid + " \"" + recoveryPath + "\"";
+                try
+                {
+                    using (var startup = new System.Management.ManagementClass("Win32_ProcessStartup"))
+                    using (var cfg = startup.CreateInstance())
+                    using (var procClass = new System.Management.ManagementClass("Win32_Process"))
+                    using (var inParams = procClass.GetMethodParameters("Create"))
+                    {
+                        cfg["ShowWindow"] = (ushort)0;
+                        inParams["CommandLine"] = cmd;
+                        inParams["CurrentDirectory"] = Program.Data;
+                        inParams["ProcessStartupInformation"] = cfg;
+                        using (var outParams = procClass.InvokeMethod("Create", inParams, null))
+                        {
+                            if (outParams != null && Convert.ToUInt32(outParams["ReturnValue"]) == 0)
+                            {
+                                externalGuardianPid = Convert.ToInt32(outParams["ProcessId"]);
+                                return;
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                var fallback = Process.Start(new ProcessStartInfo(host, pid + " \"" + recoveryPath + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+                if (fallback != null) externalGuardianPid = fallback.Id;
+            }
+            catch (Exception e) { Program.Log(e); }
         }
 
         void WriteRecovery()
@@ -450,6 +503,17 @@ namespace ClearDesk
                 File.Delete(recovery);
             if (guardian != null)
                 guardian.Dispose();
+            if (externalGuardianPid > 0)
+            {
+                try
+                {
+                    using (var p = Process.GetProcessById(externalGuardianPid))
+                        if (!p.HasExited && p.ProcessName.IndexOf("TaskbarRecoveryHost", StringComparison.OrdinalIgnoreCase) >= 0)
+                            p.Kill();
+                }
+                catch { }
+                externalGuardianPid = 0;
+            }
         }
 
         public static void Guard(string[] args)

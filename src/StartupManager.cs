@@ -21,7 +21,7 @@ namespace ClearDesk
 
     internal sealed class StartupManager
     {
-        internal const string ValueName = "ClearDesk", ShortcutName = "ClearDesk.lnk", Arguments = "--startup";
+        internal const string ValueName = "ClearDesk", ShortcutName = "ClearDesk.lnk", Arguments = "--startup", FastTaskName = "ClearDesk_FastStartup";
         internal const string DefaultRun = @"Software\Microsoft\Windows\CurrentVersion\Run";
         internal const string DefaultApprovedRun = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         internal const string DefaultApprovedFolder = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
@@ -206,12 +206,14 @@ namespace ClearDesk
             {
                 ClearApproval(approvedRun, ValueName);          // an explicit "on" also lifts an earlier Windows-side disable
                 try { if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath); } catch { }
+                if (runKey == DefaultRun) RegisterFastLogonTask();
                 message = "已开启开机自启动。"; return true;
             }
             // Registry write blocked or reverted (policy / security software): fall back to the Startup folder.
             if (WriteShortcut())
             {
                 ClearApproval(approvedFolder, ShortcutName);
+                if (runKey == DefaultRun) RegisterFastLogonTask();
                 message = "注册表启动项被拦截，已改用“启动”文件夹开启开机自启动。"; return true;
             }
             message = "无法写入启动项（可能被安全软件拦截），请在安全软件里允许 ClearDesk 开机启动。"; return false;
@@ -222,6 +224,53 @@ namespace ClearDesk
             try { using (var k = Registry.CurrentUser.OpenSubKey(runKey, true)) if (k != null) k.DeleteValue(ValueName, false); } catch { }
             try { if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath); } catch { }
             ClearApproval(approvedRun, ValueName); ClearApproval(approvedFolder, ShortcutName);
+            if (runKey == DefaultRun) RemoveFastLogonTask();
+        }
+
+        internal void SyncFastTask()
+        {
+            if (runKey != DefaultRun || IsTemporaryLocation(exe) || !File.Exists(exe)) return;
+            var q = Query();
+            if (q.Mode != StartupMode.None && !q.DisabledByWindows) RegisterFastLogonTask();
+            else RemoveFastLogonTask();
+        }
+
+        void RegisterFastLogonTask()
+        {
+            try
+            {
+                string user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+                dynamic svc = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                svc.Connect();
+                dynamic td = svc.NewTask(0);
+                td.RegistrationInfo.Description = "Launch ClearDesk immediately at user logon without Explorer Run-key throttle";
+                td.Settings.DisallowStartIfOnBatteries = false;
+                td.Settings.StopIfGoingOnBatteries = false;
+                td.Settings.ExecutionTimeLimit = "PT0S";
+                td.Settings.Priority = 4; // Normal priority (default 7 is BelowNormal)
+                td.Settings.StartWhenAvailable = true;
+                dynamic trig = td.Triggers.Create(9); // TASK_TRIGGER_LOGON
+                trig.UserId = user;
+                trig.Delay = "PT0S";
+                dynamic act = td.Actions.Create(0); // TASK_ACTION_EXEC
+                act.Path = exe;
+                act.Arguments = Arguments;
+                act.WorkingDirectory = Path.GetDirectoryName(exe);
+                dynamic root = svc.GetFolder("\\");
+                root.RegisterTaskDefinition(FastTaskName, td, 6, user, null, 3); // CREATE_OR_UPDATE, INTERACTIVE_TOKEN
+            }
+            catch { }
+        }
+
+        static void RemoveFastLogonTask()
+        {
+            try
+            {
+                dynamic svc = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                svc.Connect();
+                svc.GetFolder("\\").DeleteTask(FastTaskName, 0);
+            }
+            catch { }
         }
 
         // At every launch: if the user has autostart on, make sure it points at a working copy of ClearDesk.
@@ -252,12 +301,12 @@ namespace ClearDesk
     internal static class StartupGate
     {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
-        internal static int WaitForShell(int timeoutMs = 30000)
+        internal static int WaitForShell(int timeoutMs = 15000)
         {
             int waited = 0;
             while (waited < timeoutMs && (FindWindow("Shell_TrayWnd", null) == IntPtr.Zero || FindWindow("Progman", null) == IntPtr.Zero))
-            { System.Threading.Thread.Sleep(250); waited += 250; }
-            if (waited > 0) System.Threading.Thread.Sleep(1500);
+            { System.Threading.Thread.Sleep(60); waited += 60; }
+            if (waited > 0) System.Threading.Thread.Sleep(120);
             return waited;
         }
     }

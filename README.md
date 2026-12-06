@@ -1,149 +1,128 @@
-<p align="center"><img src="assets/ClearDesk.png" width="128" alt="ClearDesk 图标"></p>
+<div align="center">
 
-# ClearDesk
+<p><img src="assets/ClearDesk.png" width="120" alt="ClearDesk Plus 图标"></p>
 
-轻量 Windows 桌面整理工具，使用 C#、WPF 和 .NET Framework 4.8 构建。当前源码版本 **2.4.3**，维护者 [visual-life](https://github.com/visual-life)。
+# ClearDesk Plus · Windows 桌面智能整理与增强 Dock
 
-<img src="docs/images/overview.gif" width="900" alt="ClearDesk 2.0.2 桌面总览：收纳格、音乐、天气、时钟组件与 Dock">
+**基于 C# + WPF + .NET Framework 4.8 + Win32/WinRT 的桌面效率重构增强版**
 
-## 2.0 新功能
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D6?logo=windows11&logoColor=white)](#快速安装与构建)
+[![Stack](https://img.shields.io/badge/Stack-C%23%20%7C%20WPF%20%7C%20.NET%204.8-512BD4?logo=dotnet&logoColor=white)](#技术架构与核心工程实现)
+[![Build](https://img.shields.io/badge/Build-Roslyn%20Deterministic%20%2B%20Self%20Test-10B981)](#开发构建与自动化测试)
+[![License](https://img.shields.io/badge/License-MIT-F59E0B)](LICENSE)
 
-| | |
-| --- | --- |
-| **桌面右键新建组件**：Windows 11 第一层直接出现“ClearDesk 新建组件”，在设置里一键启用。<br><img src="docs/images/desktop-menu-new-widget.gif" width="430" alt="桌面右键 → ClearDesk 新建组件 → 便签"> | **便签**：自动保存、多张、换颜色、调整大小。<br><img src="docs/images/sticky-note.gif" width="430" alt="便签输入文字、换颜色、调整大小"> |
-| **磁吸对齐**：吸附边缘、中线和等距间隔，显示参考线；按住 Alt 自由放置。<br><img src="docs/images/magnet-snap.gif" width="430" alt="拖动便签吸附到时钟旁，显示参考线"> | **锁定状态可见**：菜单显示当前状态，切换时有提示，悬停显示小锁。<br><img src="docs/images/lock-state.gif" width="430" alt="锁定时钟组件位置并显示提示"> |
-| **启动台材质**：磨砂 · 实时模糊／玻璃 · 实时清透，右键即可切换，打开无闪烁。<br><img src="docs/images/launchpad-materials.gif" width="430" alt="启动台从磨砂切换为玻璃"> | **Dock 发送至桌面收纳**：Dock 图标右键选择收纳格。<br><img src="docs/images/dock-send-to-organizer.gif" width="430" alt="Dock 图标右键发送至桌面收纳"> |
-| **歌词与进度跳转**（1.9.1 起）：QQ 音乐／网易云歌词，点击或拖动细线进度条跳转。<br><img src="docs/images/music-lyrics-seek.gif" width="300" alt="音乐组件歌词滚动与进度跳转"> | **Windows 11 风格菜单与设置**<br><img src="docs/images/context-menus.png" width="420" alt="Windows 11 白色风格右键菜单"> |
+> 基于开源项目 [visual-life/ClearDesk](https://github.com/visual-life/ClearDesk)（v2.4.3，MIT License）深度增强（修改 20 个核心源码文件、新增 5 个独立模块、净增 1,294 行代码）。
+>
+> 配套灵动岛：👉 **[Wisland Plus](https://github.com/knight9lin/wisland-plus)** ｜ 套装总览：👉 **[WinDesk-Suite](https://github.com/knight9lin/WinDesk-Suite)**
 
-<img src="docs/images/settings-2.0.2.png" width="760" alt="ClearDesk 2.0.2 设置 → 外观与材质：磁吸对齐、桌面右键一级菜单一键启用">
+</div>
 
-动图均为 2.0.2 在 Windows 11 上的实际录屏；壁纸与第三方应用图标不属于 ClearDesk 自有素材。
+<p align="center"><img src="docs/images/overview.gif" width="880" alt="ClearDesk 桌面总览"></p>
 
-## 版本历史
+---
 
-| 版本 | 日期 | 主要变化 |
-| --- | --- | --- |
-| **2.4.3** | 2026-11-23 | 修复关闭应用后 Dock 收窄时的闪动 |
-| **2.4.2** | 2026-11-23 | 修复打开、切换和从托盘唤回应用时 Dock 的短暂闪动 |
-| **2.4.1** | 2026-11-23 | 从 Dock 优先唤回已收进托盘的 QQ 和微信，避免再次启动时弹出新账号登录 |
-| **2.4.0** | 2026-11-22 | 修复 Dock 启动和切换应用时的卡顿、误显示隐藏窗口及重复启动 |
-| **2.3.9** | 2026-11-22 | 修复隐藏任务栏后的最大化窗口可能留下屏幕边缘空条 |
-| **2.3.8** | 2026-11-22 | 修复切换应用后 Dock 磨砂背景残留旧窗口颜色 |
-| **2.3.7** | 2026-11-20 | 修复 Dock 底部定位和设置搜索框，在笔记本的快捷控制中显示电池状态 |
-| **2.3.6** | 2026-11-13 | 修复托盘图标页面少了名称为空的图标（如 QQ）：不再丢弃；无名图标按程序名起名，同名 / 无名图标各自保留；刷新替换旧缓存、失败不清空；等「^」面板稳定再读 |
-| **2.3.5** | 2026-11-12 | 修复 2.3.4 关闭后「^ 隐藏的图标」面板点了没反应、桌面图标全部消失：不再改资源管理器窗口形状；退出 / 崩溃守护 / 启动都会恢复图标开关和面板；新增 kill -9 测试 |
-| **2.3.4** | 2026-11-12 | 快捷控制的「托盘图标」改成和音量合成器一样的单独一页（← 返回、一行一个图标、可滚动）；托盘图标右键不再弹出任务栏（UI Automation ShowContextMenu）；读取被收起的图标不再闪 |
-| **2.3.3** | 2026-11-12 | Dock 应用提醒闪烁（任务栏按钮闪烁时图标跳动、亮橙色光晕，任务栏完全隐藏时也有效）；快捷控制新增托盘图标区域（含被收起的图标，左键 / 右键菜单 / 双击） |
-| **2.3.2** | 2026-11-11 | 修复 Dock 距屏幕底部距离为 0 时在任务栏隐藏后仍悬空；Dock 实时跟随任务栏 / 工作区 / 缩放 |
-| **2.3.1** | 2026-11-11 | 完全隐藏任务栏支持四个方向；启动台 / 收纳格动画更流畅；修复新旧版本并存时桌面图标消失；组件可缩到 120 px；可隐藏搜索 |
-| **2.3.0** | 2026-11-04 | 完全隐藏任务栏（只有 Win 键 / 开始菜单才显示）；桌面收纳贴边隐藏 |
-| **2.2.9** | 2026-11-02 | 文件夹映射紧凑模式（最窄 120 px，标题移到底栏）；启动台可移除 / 恢复 / 固定 / 排序；收纳格、Dock、启动台支持以管理员身份运行 |
-| **2.2.8** | 2026-11-01 | 修复文件夹映射在临界高度拖动时上下抖动（布局反馈循环），滚动条始终隐藏，拖动重算节流 |
-| **2.2.7** | 2026-11-01 | 文件夹映射的图标和文字按组件宽高和项目数自适应放大（16–48 px / 12–22 px），标题跟着缩放，实时生效 |
-| 2.2.6 | 2026-11-01 | 文件夹映射新增列表视图（资源管理器式竖排、小图标加名称、省略号），右键「视图：列表 / 图标」按实例保存，新建默认列表 |
-| 2.2.5 | 2026-10-30 | 新组件「文件夹映射」「设备电量」；Win+D / 显示桌面不再收起组件；减少 360 误报（exe 不再内嵌其他程序，补齐版本信息）；TB-04 开机被占用时静默重试并改用备用目录 |
-| 2.2.4 | 2026-10-28 | 修复时钟 / 性能组件重启后回到默认位置（设置文件读写更稳：读不出来不覆盖、写入重试并落盘、注销 / 关机先保存、位置就近夹取）；修复透明任务栏「组件文件与校验清单不一致」（内置出厂副本、自动修复、诊断与 `--taskbar-diag`） |
-| **2.2.3** | 2026-10-27 | 修复 Dock 里部分程序（Antigravity、系统「设置」等）不显示图标或显示成空白窗口图标；无边框文字阴影不再发糊；结束 TranslucentTB 后 ClearDesk 不再因「任务栏组件校验失败」无法启动 |
-| **2.2.2** | 2026-10-27 | 修复桌面收纳激活时闪一下、Dock 偶尔跳动、部分组件重启后位置变化；图片相册 / 待办 / 倒计时 / 日程 / 快捷启动可放多个；时钟等组件可「无边框 / 透明背景」；所有组件可自定义背景图；组件放大时边距按比例变化 |
-| **2.2.1** | 2026-10-26 | 番茄钟时长可自定义；修复图片相册无法使用（添加图片 / 拖放 / 粘贴，图片存进数据文件夹）；快捷控制内置音量合成器；桌面收纳可添加此电脑、回收站等系统图标；新建组件出现在鼠标右键位置 |
-| **2.2.0** | 2026-10-26 | 修复 Dock 中管理员权限程序（Sparkle、英雄联盟）最小化后点击弹不出来；新增 8 个组件：待办清单、倒计时 / 番茄钟、日程、剪贴板历史、网速流量、快捷启动、图片相册、日出日落 + 空气质量；详见 `docs/releases/2.2.0.md`。 |
-| **2.1.1** | 2026-10-25 | 天气更稳定：腾讯天气 / Open-Meteo / met.no / wttr.in 多来源回退，Windows 定位 + 多个 IP 服务投票，缓存并显示「更新于」，显示到区县（赛罕区、黄浦区），设置里可手动选择区县；详见 `docs/releases/2.1.1.md`。 |
-| **2.1.0** | 2026-10-25 | 新增在线更新：设置 → 关于 → 软件更新，签名校验、断点续传、失败自动回滚，更新源可配置；详见 `docs/releases/2.1.0.md`。2.0.5–2.0.9 见 [CHANGELOG](CHANGELOG.md)。 |
-| **2.0.4** | 2026-10-22 | 新增“快捷控制”组件：音量滑块与静音（跟随系统实时更新，可切换输出设备）、WLAN 与蓝牙开关及状态、Windows 设置快捷入口。 |
-| **2.0.3** | 2026-10-22 | 设置新增“组件管理”：一处查看所有组件、便签和收纳格，显示／关闭、定位、删除、重命名收纳格；Dock 点击最前面的应用会最小化（与任务栏一致）；Dock 可选“窗口遮挡时自动隐藏”。 |
-| **2.0.2** | 2026-10-22 | 设置里“一键启用”桌面右键一级菜单：本机生成专用证书（私钥不可导出），运行时签名，一次 UAC，发布包不含证书；移动文件夹后自动重新注册；启动台右键菜单只保留材质设置／添加到启动台／打开设置；修复启动台“磨砂”打开时先透明再闪一下。 |
-| **2.0.1** | 2026-10-22 | Windows 11 桌面右键第一层直接显示“ClearDesk 新建组件”（稀疏包 + IExplorerCommand）；启动台可选“玻璃 · 实时清透／磨砂 · 实时模糊”；所有右键菜单统一为 Windows 11 白色样式（圆角、阴影、线性图标）；Dock 图标右键新增“发送至桌面收纳”。 |
-| **2.0.0** | 2026-10-22 | 锁定状态清晰可见（菜单状态项、切换提示、悬停小锁）；桌面右键／组件菜单／托盘均可“新建组件”；新增便签组件（自动保存、多张、6 种颜色、可调大小）；拖动磁吸对齐（边缘、中线、等距，带参考线，Alt 临时关闭）；再次启动通过命名管道转发给已运行实例。 |
-| **1.9.2** | 2026-10-22 | 内存大幅降低（本机私有内存 314 MB → 138 MB）：默认软件渲染（可开 GPU 加速）、壁纸按屏幕尺寸解码、GPU 采样改为 PDH、空闲回收；更换全新图标（不再是音乐主题）。 |
-| **1.9.1** | 2026-10-21 | 修复网易云 3.1.1 读不到歌曲／歌词、最小化后进度与歌词停住；新增 QQ 音乐／网易云在线歌词与模糊匹配；细线进度条支持点击／拖动跳转。 |
-| 1.8.2 及更早 | 2026-10 | 客户端歌词缓存、自动天气、Dock 关闭应用、收纳新建文件、启动台发送至收纳等，见 [CHANGELOG](CHANGELOG.md)。 |
+## 相比原版 2.4.3 的核心增强与工程亮点
 
-每个版本的完整说明见 `docs/releases/<版本>.md`。
+### 1. 无侵入式智能软件自动分类文件夹（`AppCategorizer.cs`）
+- **零改动真实桌面文件**：不移动、不重命名用户桌面上的任何快捷方式或原文件，避免触发 UAC 权限弹窗或破坏游戏/软件更新器。
+- **多维度自动归类引擎**：在 [src/AppCategorizer.cs](src/AppCategorizer.cs) 中融合解析快捷方式名称、`.lnk` 目标安装路径目录特征（如 `JetBrains`、`National Instruments`、`Steam\steamapps`、`Autodesk` 等）以及 `.url` 启动协议（`steam://rungameid/`、`com.epicgames.launcher://`、`uplay://`、`wegame://` 等），自动归入 8 大内置类别：
+  - `开发与工程` · `游戏与娱乐` · `社交与办公` · `影音与创作` · `浏览与网络` · `系统与工具` · `其他软件` · `文件与资料`
+- **同名 `.lnk` / `.url` 自动去重**：同一软件同时存在 `.lnk` 与 `.url` 时自动去重并优先保留高清 `.lnk` 图标；结合文件 `mtime` 缓存机制避免重复 IO 解析。
+- **完整交互闭环**：在桌面收纳格（[OrganizerWindow.cs](src/OrganizerWindow.cs)）中离屏合成 **2×2 微缩应用图标毛玻璃文件夹**，支持文件夹下钻/返回导航、右键手动调整分类、**一键重新扫描分类**、按类拆分收纳格；在启动台（[DockAndLaunchpad.cs](src/DockAndLaunchpad.cs)）顶部接入**类别筛选胶囊栏**。
 
-## 下载
+### 2. 进程隔离防强杀任务栏自愈架构（`TaskbarRecoveryHost.cs`）
+- **根因定位**：原版崩溃守护采用同名子进程（`ClearDesk.exe --guard`），在任务管理器点击“结束任务”或强杀进程树时会被一并终止；且原 `TopTaskbar.Restore()` 未重新置顶 Win11 Xaml Island 任务栏帧，也未广播工作区更新消息。
+- **彻底修复**：新增独立守护程序 [scripts/TaskbarRecoveryHost.cs](scripts/TaskbarRecoveryHost.cs)（由 [build.ps1](build.ps1) 编译为独立 `TaskbarRecoveryHost.exe`），实现父子进程隔离与状态快照持久化。即使主进程异常崩溃或被强杀，守护进程也能瞬间还原原生任务栏、刷新 Windows 11 Xaml Island 层级并广播 `WM_SETTINGCHANGE(SPI_SETWORKAREA)`，确保工作区与最大化窗口边界立即恢复正常。
 
-使用 **2.4.3** 发布包时，完整解压后运行 `ClearDesk.exe`。升级前退出旧版本，保留包内的 `taskbar` 文件夹、`taskbar-factory.zip` 和 `ClearDeskShell.*`、`ClearDeskSign.exe`、`enable-menu.ps1`、`disable-menu.ps1`。已有设置会继续使用。需要 Windows 和 .NET Framework 4.8，一级右键菜单需要 Windows 11。
+### 3. 零延迟开机自启与后台异步初始化
+- 重构 [src/StartupManager.cs](src/StartupManager.cs) 与主程序初始化流程：接入**零延迟登录计划任务**，将非关键组件扫描与状态同步移至后台异步流水线，显著缩短开机登录后的白屏/等待耗时。
 
-发行包见 [Releases](https://github.com/visual-life/ClearDesk/releases)。历史版本：[1.9.1](https://github.com/visual-life/ClearDesk/releases/tag/v1.9.1) · [1.8.2](https://github.com/visual-life/ClearDesk/releases/tag/v1.8.2)。
+### 4. 快捷控制中心、Dock 多窗口切换与全屏状态栏协同
+- **快捷控制中心与系统子页**（[ControlCenterPopup.cs](src/ControlCenterPopup.cs) · [ControlCenterSubPages.cs](src/ControlCenterSubPages.cs)）：新增独立弹出式控制中心，封装 DDC/CI / WMI 亮度调节、Native WLAN API Wi-Fi 列表子页、蓝牙设备管理子页与托盘集成。
+- **Dock 同应用多窗口切换器**（[DockWindowSwitcher.cs](src/DockWindowSwitcher.cs)）：同一软件开启多个顶层窗口时，悬停/点击即可呼出多窗口切换浮层快速定位目标窗口。
+- **全屏状态下 Dock 可见性优化**（[DockAutoHide.cs](src/DockAutoHide.cs) · [DockWindow.cs](src/DockWindow.cs)）：支持网页全屏与应用全屏下像原生状态栏一样保留可见，避免与全屏网页或顶部灵动岛产生遮挡冲突。
 
-## 功能
+---
 
-- 桌面收纳：文件引用、搜索、网格／列表、拖动排序、调整大小和平滑滚动，不移动原文件。
-- 收纳等桌面组件支持两种材质：实时透明玻璃，以及与桌面位置对齐的静态壁纸磨砂；文字和图标保持清晰。
-- 便签：多行编辑、自动保存、可建多张，6 种颜色，右下角调整大小，悬停 × 删除。
-- 新建组件：桌面右键（Windows 11 可放在第一层）、组件右键和托盘菜单都能新建便签、收纳格、时钟等组件。
-- 磁吸对齐：拖动时吸附屏幕边缘、其他组件的边缘／中线和等距间隔，并显示参考线；按住 Alt 自由放置。
-- 锁定状态可见：右键菜单显示“位置已锁定／未锁定”，切换时有提示，悬停显示小锁。
-- Dock 右键“材质设置”可选实时清透玻璃或实时背景磨砂；模糊层使用 GPU 圆角裁切，后方窗口内容变化会同步呈现，不使用固定壁纸。启动台可选玻璃 · 实时清透或磨砂 · 实时模糊。
-- 所有右键菜单统一为 Windows 11 白色样式：圆角、阴影、线性图标、勾选与子菜单箭头。
-- 动态 Dock：固定项目、临时运行应用、分割线、运行小点；点击切换或还原已有窗口（管理员权限的程序也能还原），右键固定／取消固定、发送至桌面收纳或正常关闭应用。
-- Dock 平滑过渡：关闭应用时图标缩小淡出，旁边图标和背景同步收拢。
-- 启动台：玻璃或实时磨砂材质，支持搜索和添加项目，点击外部或按 Esc 收起。
-- Dock 自动显隐：同屏前台窗口最大化／全屏时隐藏，最小化后自动检查并恢复。
-- 时钟、性能、日历／农历、天气和音乐组件；天气联网需要在设置中主动开启；位置按 Windows 定位 → 多个 IP 服务投票 → 手动选择区县的顺序确定，显示到区县级，多个天气来源自动回退，联网失败时显示带时间的缓存。
-- 快捷控制内置音量合成器（点「声音」进入组件内的新页面，调整每个应用的音量）；桌面收纳可添加此电脑、回收站、控制面板、用户文件夹、网络；新建组件直接出现在鼠标右键的位置（2.2.1）。
-- 2.2.5：文件夹映射与设备电量组件、DesktopKeeper（显示桌面时保持组件可见）、TranslucentTB 出厂副本外置为 `taskbar-factory.zip`、TB-04 静默重试 / 备用目录 / 占用进程诊断、任务栏管理互斥量。
-- 2.2.4：设置文件读写层（共享读取与重试、`.bak` 恢复、被占用时不覆盖、落盘后原子替换、会话结束保存、位置就近夹取）；TranslucentTB 组件内置出厂副本、从出厂副本修复、诊断短代码与 `--taskbar-diag`。
-- 2.2.3：Dock 图标解析链（UWP 应用包图标、窗口图标、失败重试）；无边框文字阴影收紧（暗区面积约降到三分之一）；可选的透明任务栏组件按需校验、自动从备份修复，永不阻止 ClearDesk 启动。
-- 2.2.2：图片相册、待办、倒计时 / 番茄钟、日程、快捷启动可以放多个；右键「无边框 / 透明背景」只显示内容；右键「自定义背景」给任意组件加背景图（随组件缩放）。
-- 待办清单、倒计时 / 番茄钟、日程、剪贴板历史、网速流量、快捷启动、图片相册、日出日落 + 空气质量：2.2.0 新增的 8 个桌面组件，同样支持自由放置、锁定、调整大小、材质和桌面右键新建；剪贴板默认只在内存里，过滤密码管理器。
-- 音乐连接：自动或指定 QQ 音乐、网易云音乐、酷狗音乐；上一首、播放／暂停、下一首定向控制，保留本地音乐播放。
-- 可选任务栏透明功能，通过独立的官方 TranslucentTB 组件实现。
+## 技术架构与核心工程实现
 
-## 本地构建
+```mermaid
+flowchart TB
+    subgraph Boot["启动与自愈层"]
+        TaskSched["零延迟登录计划任务\nStartupManager.cs"]
+        MainProc["ClearDesk.exe\n(WPF 主进程)"]
+        GuardProc["TaskbarRecoveryHost.exe\n(独立进程隔离守护)"]
+    end
 
-需要 Windows x64、Windows PowerShell 5.1 或 PowerShell 7，以及 .NET Framework 4.8、Windows 10/11 SDK（17763 或更新版本）。
+    subgraph Desktop["桌面整理与分类层"]
+        Cat["AppCategorizer.cs\n(.lnk 路径 + .url 协议 + mtime 缓存 + 去重)"]
+        Org["OrganizerWindow.cs\n(2x2 玻璃文件夹 / 下钻 / 重扫)"]
+        LP["LaunchpadWindow\n(顶部类别筛选胶囊栏)"]
+    end
+
+    subgraph DockSys["Dock 与系统控制层"]
+        Dock["DockWindow.cs & DockAutoHide.cs\n(全屏保留 · 平滑过渡 · 托盘唤回)"]
+        Switcher["DockWindowSwitcher.cs\n(同应用多窗口快速切换)"]
+        CC["ControlCenterPopup & SubPages\n(亮度 · Native WLAN · 蓝牙 · 音量)"]
+    end
+
+    TaskSched --> MainProc
+    MainProc -. "持久化恢复快照 & 存活监听" .-> GuardProc
+    GuardProc -. "异常强杀即刻恢复 Win11 任务栏 & 工作区" .-> MainProc
+    Cat --> Org & LP
+    Dock --> Switcher & CC
+```
+
+---
+
+## 原版核心特性完整保留
+
+- **多材质桌面组件**：实时透明玻璃 / 静态壁纸磨砂 / 实时背景模糊，支持无边框模式、自定义背景图与磁吸对齐参考线。
+- **丰富内置组件库**：桌面收纳格、文件夹映射、便签、时钟、性能监控、日历/农历、多源区县天气、QQ 音乐/网易云歌词与进度跳转、待办清单、番茄钟、日程、剪贴板、网速、快捷启动、相册、设备电量。
+- **Windows 11 深度适配**：一级桌面右键菜单（`ClearDeskShell`）、可选独立 `TranslucentTB` 透明任务栏（SHA-256 信任锚点校验）、管理员权限窗口正常唤回、QQ/微信托盘优先唤回。
+
+---
+
+## 快速安装与构建
+
+### 方式一：下载 Release 绿色发行包（推荐）
+
+1. 前往本仓库右侧 **[Releases](https://github.com/knight9lin/ClearDesk-Plus/releases)** 下载最新版 `ClearDesk-Plus-v*-win-x64.zip` 并**完整解压**。
+2. 保持目录内 `ClearDesk.exe`、`TaskbarRecoveryHost.exe`、`ClearDesk.exe.config` 及可选的 `taskbar/`、`taskbar-factory.zip`、`ClearDeskShell.*` 在同一文件夹。
+3. 双击运行 **`ClearDesk.exe`**（需要 Windows 10/11 x64 与 .NET Framework 4.8；一级右键菜单需要 Windows 11）。
+
+> 配置保存在 `%LOCALAPPDATA%\ClearDesk\settings.json`。退出建议使用托盘右键或设置页「退出并恢复」；意外崩溃或强杀时 `TaskbarRecoveryHost.exe` 会自动恢复原生任务栏。
+
+### 方式二：从源码本地确定性构建
+
+需要 Windows x64、PowerShell 5.1+、.NET Framework 4.8 与 Windows 10/11 SDK（17763 及以上）：
 
 ```powershell
-git clone https://github.com/visual-life/ClearDesk.git
-cd ClearDesk
+git clone https://github.com/knight9lin/ClearDesk-Plus.git
+cd ClearDesk-Plus
 .\build.ps1
 .\dist\ClearDesk.exe
 ```
 
-首次构建会下载固定版本的 Roslyn 编译器并校验 SHA-256。也可以使用已有编译器：
+`build.ps1` 会自动下载并校验固定版本 Roslyn 编译器（SHA-256），同时确定性编译产出 `dist\ClearDesk.exe` 与 `dist\TaskbarRecoveryHost.exe`。如需打包可选透明任务栏组件，可先运行 `.\scripts\prepare-taskbar.ps1`。
+
+---
+
+## 开发构建与自动化测试
+
+仓库自带隔离配置环境的自检与桌面回归测试框架（运行于 `artifacts/` 临时目录，不覆盖正式用户配置）：
 
 ```powershell
-.\build.ps1 -Compiler 'D:\tools\roslyn\tasks\net472\csc.exe'
-```
-
-Windows 11 一级右键菜单组件（`shell/`）需要 Visual Studio C++ 工具和 Windows SDK：`.\shell\build-shell.ps1`，生成未签名的 ClearDeskShell.msix、ClearDeskShell.dll 和 ClearDeskSign.exe；最终用户在设置里“一键启用”时于本机签名。
-
-任务栏透明为可选组件，源码仓库不存储其 EXE/DLL。需要此功能时运行：
-
-```powershell
-.\scripts\prepare-taskbar.ps1
-```
-
-脚本下载固定版本的官方便携包及对应源码，检查摘要，将组件放入 `dist/taskbar`，并保留许可证。已有完整发行包时可使用 `-SourceDirectory 'D:\ClearDesk\taskbar'` 离线准备。
-
-## 使用与配置
-
-设置保存在 `%LOCALAPPDATA%\ClearDesk\settings.json`；组件右键可切换材质、锁定位置或关闭。退出使用设置页“退出并恢复”或通知区域退出菜单。不要同时运行多个版本。
-
-`ClearDesk.exe --preview` 使用程序目录中的独立测试配置。默认不会启用开机启动或天气联网。
-
-## 开发与测试
-
-```powershell
+# 运行无侵入基础自检（布局、农历、天气映射、Win32 Hook、桌面枚举等）
 .\scripts\test.ps1 -Suite Self
+
+# 运行完整交互式桌面回归测试
 .\scripts\test.ps1 -Suite Regression
-.\scripts\test.ps1 -Suite PopupBenchmark
 ```
 
-完整回归需要交互式 Windows 桌面，会短暂打开、最大化和最小化测试窗口；配置和结果写入 `artifacts`，不覆盖正式配置。测试运行器会等待进程退出并返回失败状态。CI 验证编译和基础自检；完整桌面交互需在本机验证。
+---
 
-目录说明及更多验证细节见 [开发说明](docs/DEVELOPMENT.md)，更新内容见 [CHANGELOG](CHANGELOG.md)。
+## 致谢与开源协议
 
-## 已知范围
-
-- 收纳框雾面使用静态壁纸，不会实时模糊其他应用，也不支持动态视频壁纸；启动台可选实时模糊。
-- Dock 磨砂使用 Windows 合成背景，外观受系统透明效果和节能策略影响；当前已在本机 Windows 11 验证，Windows 10 兼容路径尚未实测。详见 [Dock 材质说明](docs/DOCK-MATERIALS.md)。
-- Dock 以可见顶层窗口识别运行状态，包括最小化窗口；仅留在后台或托盘的程序不显示运行小点。
-- 若最小化后另一个最大化窗口成为前台，Dock 会继续隐藏。
-- 特殊启动器、浏览器应用、权限不同的窗口以及多显示器缩放组合可能需要适配。
-- 性能基准中的 WPF 渲染回调间隔并非显示器 FPS；1.5.1 优化了首次布局和打开耗时，不代表所有机器上帧率都会提高。
-
-## 许可
-
-ClearDesk 自有代码使用 [MIT License](LICENSE)，版权所有者为 **visual-life**。第三方代码和可选组件的权利归其原作者，详见 [第三方许可](THIRD_PARTY_NOTICES.md)。
+- 原项目：**[visual-life/ClearDesk](https://github.com/visual-life/ClearDesk)**（版权所有者 **visual-life**，MIT License）
+- 本仓库完整保留原 [LICENSE](LICENSE)（MIT License）与第三方组件声明 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。欢迎搭配 **[Wisland Plus](https://github.com/knight9lin/wisland-plus)** 打造完整 Windows 桌面效率工作流！

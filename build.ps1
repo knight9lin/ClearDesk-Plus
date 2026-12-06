@@ -75,5 +75,8 @@ if (Test-Path -LiteralPath (Join-Path $TaskbarDirectory 'verified.sha256')) {
 }
 & $Compiler /nologo /target:winexe /platform:x64 /optimize+ /deterministic+ /utf8output ('/out:' + (Join-Path $OutputDirectory 'ClearDesk.exe')) ('/win32manifest:' + (Join-Path $PSScriptRoot 'config\app.manifest')) ('/win32icon:' + (Join-Path $PSScriptRoot 'assets\ClearDesk.ico')) ('/resource:' + (Join-Path $PSScriptRoot 'assets\ClearDesk.ico') + ',ClearDesk.AppIcon.ico') $extraResources $refs $sources
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
+$guardRefs = @('System.dll','System.Core.dll','System.Web.Extensions.dll') | ForEach-Object { '/reference:' + (Join-Path $framework $_) }
+& $Compiler /nologo /target:winexe /platform:x64 /optimize+ /deterministic+ /utf8output ('/out:' + (Join-Path $OutputDirectory 'TaskbarRecoveryHost.exe')) $guardRefs (Join-Path $PSScriptRoot 'scripts\TaskbarRecoveryHost.cs')
+if ($LASTEXITCODE -ne 0) { throw 'TaskbarRecoveryHost compilation failed.' }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'config\ClearDesk.exe.config') -Destination $OutputDirectory -Force
-Write-Host "Built $OutputDirectory\ClearDesk.exe"
+Write-Host "Built $OutputDirectory\ClearDesk.exe and TaskbarRecoveryHost.exe"

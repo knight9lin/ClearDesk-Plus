@@ -33,6 +33,73 @@ namespace ClearDesk
         internal static string LastProblem;
         internal static int OverflowOpens, VisiblePasses, RevealFallbacks;
         internal static string LastRightClickMethod;
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+
+        /// <summary>Opens Windows' native system-tray overflow popup and positions it at the given physical pixel anchor (centered horizontally, bottom at bottomPxY).</summary>
+        internal static void OpenNativeOverflowAt(int centerPxX, int bottomPxY, TopTaskbar.RECT monitor)
+        {
+            lock (gate)
+            {
+                var tray = Tray();
+                if (tray == null) return;
+                IntPtr hwnd = FindWindow(OverflowClass, null);
+                bool alreadyOpen = hwnd != IntPtr.Zero && Native.IsWindowVisible(hwnd);
+                if (!alreadyOpen)
+                {
+                    var chevron = Chevron(tray, true);
+                    if (chevron == null) return;
+                    try { ((InvokePattern)chevron.GetCurrentPattern(InvokePattern.Pattern)).Invoke(); }
+                    catch { return; }
+                }
+
+                // Tight-poll via Win32 FindWindow so we reposition it to the Control Center spot immediately.
+                IntPtr found = IntPtr.Zero;
+                for (int i = 0; i < 160; i++)
+                {
+                    IntPtr h = FindWindow(OverflowClass, null);
+                    if (h != IntPtr.Zero && Native.IsWindowVisible(h))
+                    {
+                        Native.RECT r;
+                        if (Native.GetWindowRect(h, out r) && (r.R - r.L) > 20 && (r.B - r.T) > 20)
+                        {
+                            found = h;
+                            break;
+                        }
+                    }
+                    Thread.Sleep(5);
+                }
+                if (found == IntPtr.Zero) return;
+
+                // Keep pinning to the target spot across Windows' initial XAML layout frames (~240 ms) so it never snaps back to bottom-right.
+                var topmost = new IntPtr(-1);
+                for (int step = 0; step < 12; step++)
+                {
+                    if (!Native.IsWindowVisible(found)) break;
+                    Native.RECT r;
+                    if (Native.GetWindowRect(found, out r))
+                    {
+                        int w = r.R - r.L, h = r.B - r.T;
+                        if (w > 20 && h > 20)
+                        {
+                            int tx = centerPxX - w / 2;
+                            int ty = bottomPxY - h;
+                            if (monitor.R > monitor.L && monitor.B > monitor.T)
+                            {
+                                tx = Math.Max(monitor.L + 8, Math.Min(monitor.R - w - 8, tx));
+                                ty = Math.Max(monitor.T + 8, Math.Min(monitor.B - h - 8, ty));
+                            }
+                            if (Math.Abs(r.L - tx) > 2 || Math.Abs(r.T - ty) > 2)
+                                SetWindowPos(found, topmost, tx, ty, 0, 0, 0x0001 | 0x0040); // SWP_NOSIZE | SWP_SHOWWINDOW
+                        }
+                    }
+                    if (step == 0) SetForegroundWindow(found);
+                    Thread.Sleep(20);
+                }
+                if (Native.IsWindowVisible(found)) SetForegroundWindow(found);
+            }
+        }
         static readonly HashSet<string> imageTried = new HashSet<string>();
 
         internal static string Clean(string name)

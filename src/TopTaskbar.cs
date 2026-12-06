@@ -250,7 +250,7 @@ namespace ClearDesk
                 var now = DateTime.UtcNow;
                 bool held = now < holdUntil;      // 2.3.3: ClearDesk's 托盘 panel needs the taskbar for a moment (right-click on a visible tray icon)
                 bool shell = ShellSurfaceActive() || held;
-                bool start = full && (StartOrSearchActive() || held);
+                bool start = full && held;        // Keep the old Windows taskbar hidden when opening Start menu / Win key
                 if (!revealed)
                 {
                     bool atEdge = false;
@@ -426,9 +426,29 @@ namespace ClearDesk
             animOffset = -1;
         }
 
+        [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+
+        static int DockReservePx(IntPtr monitor, RECT mon)
+        {
+            if (Program.S == null || !Program.S.Dock || Program.S.DockAutoHide || Program.Preview) return 0;
+            IntPtr primary = MonitorFromPoint(new POINT(), 1);
+            if (monitor != primary) return 0;
+            double scale = 1.0;
+            try
+            {
+                uint dx, dy;
+                if (GetDpiForMonitor(monitor, 0, out dx, out dy) == 0 && dx > 0) scale = dx / 96.0;
+            }
+            catch { }
+            double dip = Program.S.DockSize + 28 + Math.Max(0, Program.S.DockOffset) + 4;
+            int px = (int)Math.Ceiling(dip * scale);
+            return Math.Max(0, Math.Min((mon.B - mon.T) / 4, px));
+        }
+
         // Give the strip the taskbar reserved back to applications on each managed-tray monitor (any edge).
-        // No SPIF_SENDCHANGE: explorer answers that broadcast by re-reserving its strip, which
-        // makes the work area flap. Instead the already-maximized windows are resized directly.
+        // When the Dock is visible on the primary monitor (and not auto-hidden), reserve a bottom strip for
+        // the Dock so maximized windows stop cleanly right above the Dock just like the native Windows taskbar.
         static void ClaimWork(List<IntPtr> top, IntPtr foreground = default(IntPtr), DateTime now = default(DateTime))
         {
             foreach (var t in top)
@@ -438,13 +458,17 @@ namespace ClearDesk
                 var mi = new MONITORINFO { Size = Marshal.SizeOf(typeof(MONITORINFO)) };
                 if (!GetMonitorInfo(monitor, ref mi)) continue;
                 var work = Claim(edge, mi.Monitor, mi.Work);
+                int dockReserve = DockReservePx(monitor, mi.Monitor);
+                if (dockReserve > 0)
+                    work.B = Math.Min(work.B, mi.Monitor.B - dockReserve);
                 if (work.T != mi.Work.T || work.B != mi.Work.B || work.L != mi.Work.L || work.R != mi.Work.R)
                 {
                     if (!SpiRect(SPI_SETWORKAREA, 0, ref work, 0)) continue;
-                    ShiftMaximized(monitor, edge, mi.Work, work);
+                    Edge shiftEdge = dockReserve > 0 && work.B != mi.Work.B ? Edge.Bottom : edge;
+                    ShiftMaximized(monitor, shiftEdge, mi.Work, work);
                 }
                 RECT tray;
-                if (foreground != IntPtr.Zero && MonitorFromWindow(foreground, 0) == monitor && GetWindowRect(t, out tray))
+                if (dockReserve == 0 && foreground != IntPtr.Zero && MonitorFromWindow(foreground, 0) == monitor && GetWindowRect(t, out tray))
                     FitForeground(foreground, edge, Reserve(edge, tray, work), work, now);
             }
         }
@@ -554,19 +578,33 @@ namespace ClearDesk
             }, IntPtr.Zero);
         }
 
+        [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr rgn, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SendNotifyMessageW(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam);
+
         // Show every tray and let its strip be reserved again (any edge). Also used by the crash guard.
         public static void Restore()
         {
             var old = Dpi();
             try
             {
+                bool autoHideNow = WindowsAutoHide();
+                bool anyTray = false;
                 foreach (var t in Trays())
                 {
+                    anyTray = true;
                     SetWindowRgn(t, IntPtr.Zero, true);
                     RECT rr, mm;
-                    if (GetWindowRect(t, out rr) && Monitor(t, out mm) && rr.T < mm.T && (rr.R - rr.L) > (rr.B - rr.T) * 3)
-                        SetWindowPos(t, IntPtr.Zero, rr.L, mm.T, 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x0200 | 0x0400);
+                    if (!autoHideNow && GetWindowRect(t, out rr) && Monitor(t, out mm))
+                    {
+                        int tw = rr.R - rr.L, th = rr.B - rr.T;
+                        if (tw > th * 3 && rr.T < mm.T)
+                            SetWindowPos(t, IntPtr.Zero, rr.L, mm.T, 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x0200 | 0x0400);
+                        else if (tw > th * 3 && rr.B > mm.B)
+                            SetWindowPos(t, IntPtr.Zero, rr.L, mm.B - th, 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x0200 | 0x0400);
+                    }
                     ShowWindow(t, SW_SHOWNA);
+                    SetWindowPos(t, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040 | 0x0200);
+                    RedrawWindow(t, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400);
                     RECT r, mon; if (!GetWindowRect(t, out r) || !Monitor(t, out mon)) continue;
                     var edge = EdgeOf(r, mon);
                     if (edge == Edge.None) continue;
@@ -576,6 +614,8 @@ namespace ClearDesk
                     if (w.T != mi.Work.T || w.B != mi.Work.B || w.L != mi.Work.L || w.R != mi.Work.R)
                         if (SpiRect(SPI_SETWORKAREA, 0, ref w, 0)) ShiftMaximized(MonitorFromWindow(t, 2), edge, mi.Work, w);
                 }
+                if (anyTray)
+                    SendNotifyMessageW(new IntPtr(0xFFFF), 0x001A, new IntPtr(SPI_SETWORKAREA), IntPtr.Zero);
                 RestoreExpandedPopups();
             }
             catch { }

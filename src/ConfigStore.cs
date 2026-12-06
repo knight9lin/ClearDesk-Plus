@@ -139,6 +139,14 @@ namespace ClearDesk
                 if (!d.TryGetValue(kv.Key, out existing) || kv.Key == kv.Key.ToLowerInvariant()) d[kv.Key.ToLowerInvariant()] = kv.Value;
             }
             s.Widgets = d;
+            var cats = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (s.AppCategoryOverrides != null)
+            {
+                foreach (var kv in s.AppCategoryOverrides)
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                        cats[kv.Key] = kv.Value.Trim();
+            }
+            s.AppCategoryOverrides = cats;
         }
 
         /// <summary>
