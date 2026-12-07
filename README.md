@@ -17,6 +17,9 @@
 
 </div>
 
+<p align="center"><img src="docs/images/desktop-showcase.jpg" width="880" alt="ClearDesk Plus 实机桌面效果：毛玻璃时钟、性能监控、折叠软件/文件收纳格与底部清透玻璃 Dock"></p>
+<p align="center"><em>Windows 11 实机桌面效果：左右毛玻璃时钟/性能组件 + 折叠式「桌面软件 / 桌面文件」智能收纳栏 + 底部清透玻璃 Dock（搭配顶部 Wisland Plus 灵动岛）</em></p>
+
 <p align="center"><img src="docs/images/overview.gif" width="880" alt="ClearDesk 桌面总览"></p>
 
 ---
