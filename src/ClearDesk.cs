@@ -67,6 +67,12 @@ namespace ClearDesk
         public List<string> LaunchpadHidden = new List<string>();   // 2.2.9: entries removed from the launchpad (only hidden)
         public bool LaunchpadGroupByCategory = true;
         public Dictionary<string, string> AppCategoryOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public bool CaptureRecentItems = true;
+        public bool CaptureDownloadsFolder = true;
+        public int RecentWindowDays = 7;
+        public long RecentClearedUtcTicks = 0;
+        public List<string> RecentDismissed = new List<string>();
+        public Dictionary<string, long> RecentCaptured = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         public int IdleSeconds = 20, DockSize = 48, AnimationMs = 400;
         public double DockOffset = 12;
         public string MusicSource = "auto";
@@ -263,6 +269,7 @@ namespace ClearDesk
             {
                 FlushSave();
                 Quitting = true;
+                RecentCaptureService.Stop();
                 if (Services != null)
                     Services.Dispose();
                 if (tray != null)
@@ -297,6 +304,7 @@ namespace ClearDesk
             refresh.Start();
             if (!Preview) { try { OtherInstances.Watch(); } catch (Exception e) { Log(e); } }      // 2.3.1: an older copy started after this one
             if (!Preview) { try { Attention.Start(); } catch (Exception e) { Log(e); } }      // 2.3.3: taskbar flash → Dock pulse
+            if (!Preview) { try { RecentCaptureService.Start(); } catch (Exception e) { Log(e); } }
             try { DesktopKeeper.Start(); } catch (Exception e) { Log(e); }      // 2.2.5: widgets stay on 显示桌面 / Win+D
             MemoryTrim.Start();
             if (!Preview)
@@ -476,6 +484,9 @@ namespace ClearDesk
             if (S.LaunchpadItems == null)
                 S.LaunchpadItems = new List<string>();
             if (S.LaunchpadHidden == null) S.LaunchpadHidden = new List<string>();
+            if (S.RecentDismissed == null) S.RecentDismissed = new List<string>();
+            if (S.RecentCaptured == null) S.RecentCaptured = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            if (S.RecentWindowDays < 1 || S.RecentWindowDays > 90) S.RecentWindowDays = RecentCaptureService.DefaultWindowDays;
             if (S.UpdateMirrors == null) S.UpdateMirrors = new List<string>();
             if (S.UpdateSource == null) S.UpdateSource = "";
             if (S.SkipVersion == null) S.SkipVersion = "";
@@ -558,6 +569,7 @@ namespace ClearDesk
             {
                 S = r.S; if (S.Boxes == null) S.Boxes = new List<BoxData>(); if (S.Pins == null) S.Pins = new List<string>(); if (S.ToolWidgets == null) S.ToolWidgets = new List<string>();
                 if (S.Notes == null) S.Notes = new List<BoxData>(); if (S.Widgets == null) S.Widgets = new Dictionary<string, BoxData>(); if (S.LaunchpadItems == null) S.LaunchpadItems = new List<string>(); if (S.LaunchpadHidden == null) S.LaunchpadHidden = new List<string>();
+                if (S.RecentDismissed == null) S.RecentDismissed = new List<string>(); if (S.RecentCaptured == null) S.RecentCaptured = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
                 ConfigStore.Migrate(S); ConfigStore.Sanitize(S);
                 LogText("settings.json 又可以读取了，已使用其中保存的设置。");
                 try { if (App != null) App.Dispatcher.BeginInvoke(new Action(Rebuild)); } catch { }
@@ -653,6 +665,17 @@ namespace ClearDesk
         internal static Action<ProcessStartInfo> StartItemProcess = info => { using (Process.Start(info)) { } };
 
         public static void OpenItem(string path) { _ = OpenItemAsync(path); }
+
+        internal static void RevealInExplorer(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                if (File.Exists(path) || Directory.Exists(path))
+                    Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true });
+            }
+            catch (Exception e) { Log(e); }
+        }
 
         internal static async Task OpenItemAsync(string path)
         {
@@ -1018,11 +1041,12 @@ namespace ClearDesk
             double w = 360, h = 280;
             double x = Math.Min(wa.Right - w - 16, (source != null ? source.X + 40 : wa.Left + 60) + (offset % 4) * 34);
             double y = Math.Min(wa.Bottom - h - 90, (source != null ? source.Y + 40 : wa.Top + 60) + (offset % 4) * 34);
+            bool isRecent = string.Equals(categoryId, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
             var box = new BoxData
             {
                 Title = title,
                 Desktop = true,
-                DesktopFilter = "apps",
+                DesktopFilter = isRecent ? "all" : "apps",
                 GroupByCategory = false,
                 CategoryFilter = categoryId,
                 X = Math.Max(wa.Left + 12, x),
@@ -1355,6 +1379,7 @@ namespace ClearDesk
                 V210Tests.Rules(delegate(bool ok, string label) { if (!ok) throw new Exception(label); results.Add("PASS: " + label); });
                 V211Tests.Rules(delegate(bool ok, string label) { if (!ok) throw new Exception(label); results.Add("PASS: " + label); });
                 V220Tests.Rules(delegate(bool ok, string label) { if (!ok) throw new Exception(label); results.Add("PASS: " + label); });
+                RecentCaptureTests.Rules(delegate(bool ok, string label) { if (!ok) throw new Exception(label); results.Add("PASS: " + label); });
                 var d = new DateTime(2026, 10, 19);
                 string lunar = CalendarWindow.Lunar(d);
                 if (string.IsNullOrEmpty(lunar))

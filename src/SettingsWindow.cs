@@ -191,6 +191,12 @@ namespace ClearDesk
             Row(g,"新建收纳格","拖入文件只添加引用，不移动原文件。",ActionButton("新建",Program.NewBox));
             Row(g,"重新显示桌面收纳","恢复已关闭或折叠的收纳格。",ActionButton("恢复显示",delegate { foreach(var b in state.Boxes) { b.Enabled=true; b.Collapsed=false; b.Height=Math.Max(OrganizerWindow.MinH,b.Height); } Changed(); Program.Rebuild(); }));
             Toggle(g,"软件自动分文件夹","在“桌面软件”收纳格和启动台中，自动按开发与工程、游戏与娱乐、社交与办公、影音与创作、浏览与网络、系统与工具分类归入文件夹；右键任意软件也可手动调整分类。",state.LaunchpadGroupByCategory,v => { state.LaunchpadGroupByCategory=v; foreach(var b in state.Boxes) if (b.Desktop && b.DesktopFilter=="apps" && string.IsNullOrEmpty(b.CategoryFilter)) b.GroupByCategory=v; AppCategorizer.RefreshAllViews(); });
+            Toggle(g,"实时抓取「新增与下载」分类","在桌面分类收纳格和启动台最前面增加「新增与下载」文件夹，实时捕获桌面新增图标/文件及新下载项目（按最新排序），不移动原文件。",state.CaptureRecentItems,v => RecentCaptureService.SetCaptureEnabled(v));
+            Toggle(g,"同时抓取系统「下载」文件夹","实时监听 Windows 默认「下载」目录（当前：" + RecentCaptureService.PrimaryDownloadsDirectory() + "），下载完成后自动进入「新增与下载」；自动忽略浏览器下载中的临时文件。",state.CaptureDownloadsFolder,v => RecentCaptureService.SetDownloadsEnabled(v));
+            var recentDays = new[] { 1, 3, 7, 30 };
+            int recentIdx = Array.IndexOf(recentDays, state.RecentWindowDays);
+            if (recentIdx < 0) recentIdx = 2;
+            Choice(g,"「新增与下载」保留范围","自动展示最近多少天内新增或下载的项目（右键「新增与下载」文件夹也可一键清空，不删除原文件）。",new[]{"最近 1 天","最近 3 天","最近 7 天（默认）","最近 30 天"},recentIdx,i => RecentCaptureService.SetWindowDays(recentDays[i]));
             Toggle(g,"隐藏搜索","隐藏收纳格和启动台里的搜索框（收纳格的标题栏更窄，也可以缩得更小）。收纳格和启动台的右键菜单里也有“显示搜索”。",state.HideSearch,v => { if (Program.Preview) state.HideSearch=v; else Program.SetSearchHidden(v); });
             Row(g,"整理与查找","拖动标题移动位置；收纳格支持搜索、网格与列表、缩放和折叠，最小可以缩到和文件映射一样小。");
             g=AddGroup(2,"Dock 与启动台");

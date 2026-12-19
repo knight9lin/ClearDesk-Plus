@@ -21,9 +21,18 @@ namespace ClearDesk
         readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
         readonly Button foldButton;
         readonly Button backButton;
+        readonly Border dropBanner;
+        readonly TextBlock dropBannerText;
+        readonly Brush normalFrameBorder;
         Button searchButton;
         string activeCategory;
         string activeCategoryTitle;
+        string hoveredFolderVirtualPath;
+        bool dragActive;
+        bool autoExpandedForDrag;
+        DispatcherTimer dragLeaveTimer;
+        DispatcherTimer autoExpandTimer;
+        DispatcherTimer backHoverTimer;
         internal const double MinW = 120, MinH = 96, CompactW = 240, MinSearchW = 200;      // 2.3.1: as small as the folder widget; below CompactW the header is thin and the tiles smaller
         MenuItem searchItem;
         internal bool Compact { get { return Width < CompactW; } }
@@ -132,6 +141,44 @@ namespace ClearDesk
                 ToolTip = "返回全部分类文件夹（也可按 Esc / Backspace）"
             };
             backButton.Click += delegate { ExitCategory(); };
+            backButton.AllowDrop = true;
+            backHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+            backHoverTimer.Tick += delegate
+            {
+                backHoverTimer.Stop();
+                if (dragActive && activeCategory != null)
+                    ExitCategory();
+            };
+            backButton.PreviewDragEnter += delegate (object s, DragEventArgs e)
+            {
+                if (activeCategory != null && AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects) != DragDropEffects.None)
+                {
+                    e.Effects = AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects);
+                    backHoverTimer.Stop();
+                    backHoverTimer.Start();
+                    UpdateDropBanner("悬停返回全部分类文件夹…", true);
+                    e.Handled = true;
+                }
+            };
+            backButton.PreviewDragOver += delegate (object s, DragEventArgs e)
+            {
+                if (activeCategory != null && AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects) != DragDropEffects.None)
+                {
+                    e.Effects = AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects);
+                    e.Handled = true;
+                }
+            };
+            backButton.PreviewDragLeave += delegate { backHoverTimer.Stop(); };
+            backButton.PreviewDrop += delegate (object s, DragEventArgs e)
+            {
+                backHoverTimer.Stop();
+                if (activeCategory != null)
+                {
+                    ExitCategory();
+                    EndDragVisuals(false);
+                    e.Handled = true;
+                }
+            };
             DockPanel.SetDock(backButton, Dock.Left);
             Header.Children.Add(backButton);
             Header.Children.Add(Heading);
@@ -169,6 +216,72 @@ namespace ClearDesk
             items.Open = OpenEntry;
             items.MenuFor = ItemMenu;
             items.Reorder = Reorder;
+            items.CanDropOnTile = delegate (string tilePath, DragEventArgs e)
+            {
+                if (!AppCategorizer.IsVirtualCategory(tilePath)) return false;
+                return AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects) != DragDropEffects.None;
+            };
+            items.DropOnTile = delegate (string tilePath, DragEventArgs e)
+            {
+                string cid = AppCategorizer.ParseCategoryId(tilePath);
+                var dropped = AppCategorizer.ExtractDroppedPaths(e.Data);
+                EndDragVisuals(true);
+                HandleDroppedPaths(dropped, cid, tilePath);
+            };
+            items.DropHoverChanged = delegate (string tilePath)
+            {
+                hoveredFolderVirtualPath = tilePath;
+                if (!dragActive) return;
+                if (!string.IsNullOrEmpty(tilePath))
+                {
+                    string cid = AppCategorizer.ParseCategoryId(tilePath);
+                    string name = AppCategorizer.CategoryName(cid);
+                    bool isRecent = string.Equals(cid, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+                    UpdateDropBanner(isRecent ? "松开以加入「" + name + "」" : "松开以移入「" + name + "」", isRecent);
+                }
+                else
+                {
+                    UpdateDropBannerForWindow();
+                }
+            };
+            normalFrameBorder = Frame.BorderBrush;
+            dropBannerText = Program.Text("", 11.5, "#F4FAFF");
+            dropBannerText.FontWeight = FontWeights.SemiBold;
+            dropBannerText.TextTrimming = TextTrimming.CharacterEllipsis;
+            dropBanner = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 5, 12, 5),
+                Margin = new Thickness(14, 0, 14, 10),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Background = new SolidColorBrush(Color.FromArgb(220, 16, 46, 68)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(215, 128, 224, 255)),
+                BorderThickness = new Thickness(1.2),
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Child = dropBannerText
+            };
+            Panel.SetZIndex(dropBanner, 85);
+            Root.Children.Add(dropBanner);
+            dragLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+            dragLeaveTimer.Tick += delegate
+            {
+                dragLeaveTimer.Stop();
+                EndDragVisuals(false);
+            };
+            autoExpandTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
+            autoExpandTimer.Tick += delegate
+            {
+                autoExpandTimer.Stop();
+                if (dragActive && State.Collapsed && !WasClosed)
+                {
+                    autoExpandedForDrag = true;
+                    State.Collapsed = false;
+                    SetCollapsed();
+                    UpdateDropBannerForWindow();
+                }
+            };
             PreviewKeyDown += delegate (object s, KeyEventArgs e)
             {
                 if (activeCategory != null && !searchOpen && (e.Key == Key.Escape || e.Key == Key.Back))
@@ -181,23 +294,52 @@ namespace ClearDesk
             AddResizeGrip(HorizontalAlignment.Stretch, VerticalAlignment.Bottom, double.NaN, 8, Cursors.SizeNS, false, true);
             AddResizeGrip(HorizontalAlignment.Right, VerticalAlignment.Bottom, 18, 18, Cursors.SizeNWSE, true, true);
             AllowDrop = true;
+            DragEventHandler onWindowPreviewDrag = delegate (object s, DragEventArgs e)
+            {
+                if (AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects) == DragDropEffects.None) return;
+                dragLeaveTimer.Stop();
+                if (!dragActive)
+                {
+                    dragActive = true;
+                    if (!IsFrameless)
+                    {
+                        Frame.BorderBrush = new SolidColorBrush(Color.FromArgb(215, 130, 226, 255));
+                        Frame.BorderThickness = new Thickness(1.6);
+                    }
+                    UpdateDropBannerForWindow();
+                }
+                if (State.Collapsed && !autoExpandTimer.IsEnabled)
+                    autoExpandTimer.Start();
+            };
+            PreviewDragEnter += onWindowPreviewDrag;
+            PreviewDragOver += onWindowPreviewDrag;
+            PreviewDragLeave += delegate
+            {
+                if (dragActive)
+                {
+                    dragLeaveTimer.Stop();
+                    dragLeaveTimer.Start();
+                }
+            };
             DragOver += delegate (object s, DragEventArgs e)
             {
-                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                var eff = AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects);
+                if (eff != DragDropEffects.None)
                 {
-                    e.Effects = DragDropEffects.Link;
+                    items.ClearDropHighlight();
+                    e.Effects = eff;
+                    UpdateDropBannerForWindow();
                     e.Handled = true;
                 }
             };
             Drop += delegate (object s, DragEventArgs e)
             {
-                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                var dropped = AppCategorizer.ExtractDroppedPaths(e.Data);
+                EndDragVisuals(true);
+                if (dropped.Count > 0)
                 {
-                    foreach (var p in (string[])e.Data.GetData(DataFormats.FileDrop))
-                        if ((File.Exists(p) || Directory.Exists(p)) && !State.Items.Contains(p))
-                            State.Items.Add(p);
-                    Program.Save();
-                    Refresh();
+                    string targetCid = EffectiveDropCategoryId();
+                    HandleDroppedPaths(dropped, targetCid, null);
                     e.Handled = true;
                 }
             };
@@ -256,6 +398,12 @@ namespace ClearDesk
             {
                 if (debounce != null)
                     debounce.Stop();
+                if (dragLeaveTimer != null)
+                    dragLeaveTimer.Stop();
+                if (autoExpandTimer != null)
+                    autoExpandTimer.Stop();
+                if (backHoverTimer != null)
+                    backHoverTimer.Stop();
                 foreach (var watcher in watchers)
                     watcher.Dispose();
             };
@@ -443,6 +591,18 @@ namespace ClearDesk
                 FillFilterMenu();
             }, State.GroupByCategory);
             filterMenu.Items.Add(byCat);
+            bool capRecent = Program.S != null && Program.S.CaptureRecentItems;
+            filterMenu.Items.Add(Item("显示「新增与下载」实时抓取分类", delegate
+            {
+                RecentCaptureService.SetCaptureEnabled(!capRecent);
+                FillFilterMenu();
+            }, capRecent));
+            bool capDl = Program.S != null && Program.S.CaptureDownloadsFolder;
+            filterMenu.Items.Add(Item("同时抓取系统「下载」文件夹", delegate
+            {
+                RecentCaptureService.SetDownloadsEnabled(!capDl);
+                FillFilterMenu();
+            }, capDl));
             filterMenu.Items.Add(Item("立即重新扫描并分类", delegate
             {
                 activeCategory = null;
@@ -520,14 +680,39 @@ namespace ClearDesk
 
         internal void TestCheckRecycleBin() { CheckRecycleBin(); }
 
+        bool IsRecentOnlyBox()
+        {
+            return string.Equals(State.CategoryFilter, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+        }
+
+        bool ShouldShowRecentFolder()
+        {
+            return State.Desktop && State.GroupByCategory && string.IsNullOrEmpty(State.CategoryFilter) && RecentCaptureService.IsEnabled();
+        }
+
+        internal void RefreshLive()
+        {
+            if (WasClosed) return;
+            if (!State.Desktop && !IsRecentOnlyBox()) return;
+            if (debounce != null) debounce.Stop();
+            Refresh();
+        }
+
         void Refresh()
         {
+            if (IsRecentOnlyBox())
+            {
+                all = RecentCaptureService.CollectRecentItems(State.Excluded);
+                Filter();
+                return;
+            }
             string filter = DesktopClassifier.NormalizeFilter(State.DesktopFilter);
             IEnumerable<string> saved = Program.Preview
                 ? State.Items
                 : State.Items.Where(p => SystemItems.IsSystem(p) || p.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || p.StartsWith("http", StringComparison.OrdinalIgnoreCase) || File.Exists(p) || Directory.Exists(p));
             if (State.Desktop && filter != "all")
-                saved = saved.Where(p => DesktopClassifier.Matches(p, filter));
+                saved = saved.Where(p => DesktopClassifier.Matches(p, filter)
+                    || (filter == "apps" && AppCategorizer.HasManualAppCategory(p)));
             IEnumerable<string> desktopItems = State.Desktop
                 ? Program.DesktopItems().Concat(SystemItems.OnDesktop()).Where(p => DesktopClassifier.Matches(p, filter))
                 : Enumerable.Empty<string>();
@@ -577,7 +762,116 @@ namespace ClearDesk
 
         internal void RefreshCategories()
         {
-            Filter();
+            Refresh();
+        }
+
+        string EffectiveDropCategoryId()
+        {
+            if (!string.IsNullOrWhiteSpace(activeCategory)) return activeCategory;
+            if (!string.IsNullOrWhiteSpace(State.CategoryFilter)) return State.CategoryFilter;
+            return null;
+        }
+
+        void UpdateDropBanner(string text, bool emerald = false)
+        {
+            if (dropBanner == null || dropBannerText == null) return;
+            dropBannerText.Text = text ?? "";
+            dropBanner.Background = emerald
+                ? new SolidColorBrush(Color.FromArgb(226, 14, 68, 58))
+                : new SolidColorBrush(Color.FromArgb(224, 16, 46, 68));
+            dropBanner.BorderBrush = emerald
+                ? new SolidColorBrush(Color.FromArgb(220, 108, 255, 210))
+                : new SolidColorBrush(Color.FromArgb(220, 134, 224, 255));
+            dropBanner.Visibility = string.IsNullOrEmpty(text) || State.Collapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void UpdateDropBannerForWindow()
+        {
+            if (!dragActive) return;
+            if (!string.IsNullOrEmpty(hoveredFolderVirtualPath)) return;
+            if (State.Collapsed)
+            {
+                UpdateDropBanner(null);
+                return;
+            }
+            string cid = EffectiveDropCategoryId();
+            if (!string.IsNullOrWhiteSpace(cid))
+            {
+                bool isRecent = string.Equals(cid, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+                string name = AppCategorizer.CategoryName(cid);
+                UpdateDropBanner(isRecent ? "松开以加入「" + name + "」" : "松开以移入「" + name + "」", isRecent);
+                return;
+            }
+            if (State.GroupByCategory)
+                UpdateDropBanner("松开自动分类 · 拖到文件夹上可指定分类");
+            else
+                UpdateDropBanner("松开以添加到「" + State.Title + "」");
+        }
+
+        void EndDragVisuals(bool dropped)
+        {
+            dragActive = false;
+            hoveredFolderVirtualPath = null;
+            if (dragLeaveTimer != null) dragLeaveTimer.Stop();
+            if (autoExpandTimer != null) autoExpandTimer.Stop();
+            if (backHoverTimer != null) backHoverTimer.Stop();
+            items.ClearDropHighlight();
+            if (dropBanner != null) dropBanner.Visibility = Visibility.Collapsed;
+            if (Frame != null && !IsFrameless)
+            {
+                Frame.BorderBrush = normalFrameBorder;
+                Frame.BorderThickness = new Thickness(Surface != null || State.MaterialSelected ? 1 : 0);
+            }
+            if (edge != null) edge.EndDrop();
+            if (autoExpandedForDrag)
+            {
+                autoExpandedForDrag = false;
+                if (!dropped && !WasClosed)
+                {
+                    State.Collapsed = true;
+                    SetCollapsed();
+                }
+                else if (dropped)
+                {
+                    Program.Save();
+                }
+            }
+        }
+
+        void HandleDroppedPaths(IList<string> dropped, string targetCategoryId, string pulseVirtualPath)
+        {
+            if (dropped == null || dropped.Count == 0) return;
+            string categoryLabel;
+            int count = AppCategorizer.ApplyDropToBox(State, dropped, targetCategoryId, out categoryLabel);
+            if (count <= 0) return;
+
+            AppCategorizer.RefreshAllViews();
+
+            if (!string.IsNullOrEmpty(pulseVirtualPath))
+            {
+                items.PulseTile(pulseVirtualPath);
+            }
+            else if (State.GroupByCategory && activeCategory == null && !string.IsNullOrWhiteSpace(targetCategoryId))
+            {
+                items.PulseTile(AppCategorizer.VirtualPathFor(targetCategoryId, State.Id ?? "box"));
+            }
+            else if (State.GroupByCategory && activeCategory == null && dropped.Count == 1)
+            {
+                string autoCid = AppCategorizer.Classify(dropped[0]);
+                items.PulseTile(AppCategorizer.VirtualPathFor(autoCid, State.Id ?? "box"));
+            }
+
+            string suffix = count > 1 ? "（" + count + " 项）" : "";
+            if (string.Equals(targetCategoryId, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase))
+                Toast("\uE8B7", "已加入「" + categoryLabel + "」" + suffix);
+            else if (!string.IsNullOrWhiteSpace(targetCategoryId))
+                Toast("\uE8B7", "已移入「" + categoryLabel + "」" + suffix);
+            else if (State.GroupByCategory && !string.IsNullOrEmpty(categoryLabel))
+                Toast("\uE8B7", "已归入「" + categoryLabel + "」" + suffix);
+            else if (State.GroupByCategory)
+                Toast("\uE8B7", "已添加并自动分类" + suffix);
+            else
+                Toast("\uE710", "已添加到「" + State.Title + "」" + suffix);
         }
 
         void Filter()
@@ -585,7 +879,10 @@ namespace ClearDesk
             string q = (search.Text ?? "").Trim();
             if (q.Length > 0)
             {
-                filtered = all.Where(p => Program.DisplayName(p).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+                IEnumerable<string> pool = all;
+                if (ShouldShowRecentFolder())
+                    pool = pool.Concat(RecentCaptureService.CollectRecentItems(State.Excluded)).Distinct(StringComparer.OrdinalIgnoreCase);
+                filtered = pool.Where(p => Program.DisplayName(p).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
                 UpdateHeadingText();
                 items.SetItems(filtered, State.List);
                 return;
@@ -593,11 +890,14 @@ namespace ClearDesk
 
             if (State.GroupByCategory)
             {
-                var groups = AppCategorizer.BuildGroups(all, State.Id ?? "box");
+                var groups = ShouldShowRecentFolder()
+                    ? AppCategorizer.BuildGroupsWithRecent(all, State.Id ?? "box", RecentCaptureService.CollectRecentItems(State.Excluded), true)
+                    : AppCategorizer.BuildGroups(all, State.Id ?? "box");
                 if (activeCategory != null)
                 {
                     var match = groups.FirstOrDefault(g => string.Equals(g.Id, activeCategory, StringComparison.OrdinalIgnoreCase));
-                    if (match != null && match.Items.Count > 0)
+                    bool allowEmpty = match != null && string.Equals(match.Id, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+                    if (match != null && (match.Items.Count > 0 || allowEmpty))
                     {
                         activeCategoryTitle = match.Name + " (" + match.Items.Count + ")";
                         filtered = match.Items.ToList();
@@ -625,6 +925,12 @@ namespace ClearDesk
         {
             if (from == to || AppCategorizer.IsVirtualCategory(from) || AppCategorizer.IsVirtualCategory(to))
                 return;
+            // Cross-box drop onto an existing tile inside this box / open category folder
+            if (!all.Contains(from, StringComparer.OrdinalIgnoreCase))
+            {
+                HandleDroppedPaths(new[] { from }, EffectiveDropCategoryId(), null);
+                return;
+            }
             var order = all.ToList();
             order.Remove(from);
             int index = order.IndexOf(to);
@@ -654,6 +960,22 @@ namespace ClearDesk
             if (AppCategorizer.IsVirtualCategory(path))
             {
                 string cid = AppCategorizer.ParseCategoryId(path);
+                if (string.Equals(cid, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase))
+                {
+                    RecentCaptureService.PopulateRecentFolderMenu(
+                        menu,
+                        delegate { OpenEntry(path); },
+                        delegate { Program.CreateCategoryBox(State, cid); },
+                        delegate
+                        {
+                            State.GroupByCategory = false;
+                            activeCategory = null;
+                            Program.Save();
+                            Filter();
+                            FillFilterMenu();
+                        });
+                    return menu;
+                }
                 menu.Items.Add(Item("打开分类文件夹", delegate { OpenEntry(path); }));
                 menu.Items.Add(Item("拆出为独立桌面收纳格", delegate { Program.CreateCategoryBox(State, cid); }));
                 menu.Items.Add(new Separator());
@@ -668,10 +990,13 @@ namespace ClearDesk
                 return menu;
             }
 
+            bool inRecent = IsRecentOnlyBox() || string.Equals(activeCategory, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
             menu.Items.Add(Item("打开", delegate
             {
                 Program.OpenItem(path);
             }));
+            if (!SystemItems.IsSystem(path) && (File.Exists(path) || Directory.Exists(path)))
+                menu.Items.Add(Item("打开所在文件夹", delegate { Program.RevealInExplorer(path); }));
             if (AdminRun.Supported(path)) { var admin = Item("以管理员身份运行", delegate { AdminRun.Run(path); }); admin.Tag = "admin"; menu.Items.Add(admin); }
             if (SystemItems.IsRecycleBin(path))
             {
@@ -680,8 +1005,8 @@ namespace ClearDesk
                 menu.Opened += delegate { empty.IsEnabled = SystemItems.RecycleBinFull(); };
                 menu.Items.Add(empty);
             }
-            if (DesktopClassifier.IsApp(path))
-                menu.Items.Add(AppCategorizer.BuildMoveCategoryMenu(this, path));
+            if (DesktopClassifier.IsApp(path) || AppCategorizer.HasManualAppCategory(path) || State.GroupByCategory)
+                menu.Items.Add(AppCategorizer.BuildMoveCategoryMenu(this, path, inRecent ? (Action)(delegate { RecentCaptureService.DismissItem(path, false); }) : null));
             if (!SystemItems.IsSystem(path)) menu.Items.Add(Item("固定到 Dock", delegate
             {
                 if (!Program.S.Pins.Contains(path))
@@ -692,14 +1017,21 @@ namespace ClearDesk
                 }
             }));
             if (!SystemItems.IsSystem(path) && !LaunchpadStore.IsPinned(path)) menu.Items.Add(Item("固定到启动台", delegate { LaunchpadStore.Pin(new[] { path }); }));
-            menu.Items.Add(Item("从这个格子移除引用", delegate
+            if (inRecent)
             {
-                State.Items.Remove(path);
-                if (State.Desktop && !State.Excluded.Contains(path))
-                    State.Excluded.Add(path);
-                Program.Save();
-                Refresh();
-            }));
+                menu.Items.Add(Item("移出「新增与下载」（不删原文件）", delegate { RecentCaptureService.DismissItem(path); }));
+            }
+            else
+            {
+                menu.Items.Add(Item("从这个格子移除引用", delegate
+                {
+                    State.Items.Remove(path);
+                    if (State.Desktop && !State.Excluded.Contains(path))
+                        State.Excluded.Add(path);
+                    Program.Save();
+                    Refresh();
+                }));
+            }
             return menu;
         }
 

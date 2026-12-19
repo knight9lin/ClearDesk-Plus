@@ -19,7 +19,12 @@ namespace ClearDesk
         };
         static readonly HashSet<string> TempDownloadExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".crdownload", ".part", ".opdownload", ".tmp"
+            ".crdownload", ".part", ".opdownload", ".tmp", ".ucdownloading", ".downloading", ".download",
+            ".td", ".xltd", ".aria2", ".!ut", ".!qb", ".fdmdownload", ".partial", ".bc!"
+        };
+        static readonly string[] TempDownloadSuffixes =
+        {
+            ".td.cfg", ".baiduyun.downloading", ".baiduyun.p.downloading"
         };
         static readonly object CacheLock = new object();
         static readonly Dictionary<string, Tuple<DateTime, bool>> LnkCache = new Dictionary<string, Tuple<DateTime, bool>>(StringComparer.OrdinalIgnoreCase);
@@ -27,7 +32,29 @@ namespace ClearDesk
         internal static bool IsTempDownload(string path)
         {
             if (string.IsNullOrEmpty(path)) return false;
-            return TempDownloadExts.Contains(Path.GetExtension(path));
+            if (TempDownloadExts.Contains(Path.GetExtension(path))) return true;
+            string name = Path.GetFileName(path) ?? "";
+            for (int i = 0; i < TempDownloadSuffixes.Length; i++)
+                if (name.EndsWith(TempDownloadSuffixes[i], StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        internal static bool IsIgnoredNameOrTemp(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return true;
+            string name = Path.GetFileName(path);
+            if (string.IsNullOrWhiteSpace(name)) return true;
+            if (name.StartsWith("~$", StringComparison.Ordinal)
+                || name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("thumbs.db", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return IsTempDownload(path);
+        }
+
+        internal static void Invalidate(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            lock (CacheLock) LnkCache.Remove(path);
         }
 
         internal static string NormalizeFilter(string filter)

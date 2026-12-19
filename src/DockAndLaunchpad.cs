@@ -179,6 +179,16 @@ namespace ClearDesk
                 Close();
             };
             icons.MenuFor = BuildItemMenu;
+            icons.EnableTileDrag = true;
+            icons.CanDropOnTile = delegate (string tilePath, DragEventArgs e)
+            {
+                if (!AppCategorizer.IsVirtualCategory(tilePath)) return false;
+                return AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects) != DragDropEffects.None;
+            };
+            icons.DropOnTile = delegate (string tilePath, DragEventArgs e)
+            {
+                HandleLaunchpadDrop(AppCategorizer.ExtractDroppedPaths(e.Data), AppCategorizer.ParseCategoryId(tilePath), tilePath);
+            };
             Prof.Add("ctor-before-items " + born.Elapsed.TotalMilliseconds.ToString("0.0"));
             paths = AppCategorizer.DeduplicateShortcuts(LaunchpadStore.Paths());
             restPending = activeViewMode == "all" && paths.Count > FirstBatch;
@@ -225,11 +235,28 @@ namespace ClearDesk
                     deactivateTimer.Start();
             };
             AllowDrop = true;
+            DragOver += delegate (object sender, DragEventArgs e)
+            {
+                var eff = AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects);
+                if (eff != DragDropEffects.None)
+                {
+                    icons.ClearDropHighlight();
+                    e.Effects = eff;
+                    e.Handled = true;
+                }
+            };
+            DragLeave += delegate { icons.ClearDropHighlight(); };
             Drop += delegate (object sender, DragEventArgs e)
             {
-                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                icons.ClearDropHighlight();
+                var dropped = AppCategorizer.ExtractDroppedPaths(e.Data);
+                if (dropped.Count > 0)
                 {
-                    LaunchpadStore.Pin((string[])e.Data.GetData(DataFormats.FileDrop));
+                    string targetCid = (activeViewMode != null && activeViewMode.StartsWith("cat:", StringComparison.OrdinalIgnoreCase))
+                        ? activeViewMode.Substring(4)
+                        : null;
+                    HandleLaunchpadDrop(dropped, targetCid, null);
+                    e.Handled = true;
                 }
             };
             Loaded += async delegate
@@ -295,9 +322,30 @@ namespace ClearDesk
             var menu = new ContextMenu();
             if (AppCategorizer.IsVirtualCategory(path))
             {
+                string cid = AppCategorizer.ParseCategoryId(path);
+                if (string.Equals(cid, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase))
+                {
+                    RecentCaptureService.PopulateRecentFolderMenu(
+                        menu,
+                        delegate
+                        {
+                            activeViewMode = "cat:" + cid;
+                            icons.ResetScroll();
+                            Refresh(true);
+                        },
+                        null,
+                        delegate
+                        {
+                            activeViewMode = "all";
+                            if (Program.S != null) { Program.S.LaunchpadGroupByCategory = false; Program.Save(); }
+                            icons.ResetScroll();
+                            Refresh(true);
+                        });
+                    return menu;
+                }
                 menu.Items.Add(Item("打开分类文件夹", delegate
                 {
-                    activeViewMode = "cat:" + AppCategorizer.ParseCategoryId(path);
+                    activeViewMode = "cat:" + cid;
                     icons.ResetScroll();
                     Refresh(true);
                 }));
@@ -310,11 +358,14 @@ namespace ClearDesk
                 }));
                 return menu;
             }
+            bool inRecent = string.Equals(activeViewMode, "cat:" + AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+            if (!SystemItems.IsSystem(path) && (File.Exists(path) || Directory.Exists(path)))
+                menu.Items.Add(Item("打开所在文件夹", delegate { dismissing = true; Program.RevealInExplorer(path); Close(); }));
             var admin = Item("以管理员身份运行", delegate { dismissing = true; if (AdminRun.Run(path)) Close(); else dismissing = false; });
             admin.Tag = "admin";
             if (AdminRun.Supported(path)) { menu.Items.Add(admin); menu.Items.Add(new Separator()); }
             if (DesktopClassifier.IsApp(path))
-                menu.Items.Add(AppCategorizer.BuildMoveCategoryMenu(this, path));
+                menu.Items.Add(AppCategorizer.BuildMoveCategoryMenu(this, path, inRecent ? (Action)(delegate { RecentCaptureService.DismissItem(path, false); }) : null));
             menu.Items.Add(Item("固定到 Dock", delegate
             {
                 if (!Program.S.Pins.Contains(path)) { Program.S.Pins.Add(path); Program.Save(); Program.RefreshDock(); }
@@ -336,7 +387,10 @@ namespace ClearDesk
                 var left = Item("向前移动", delegate { LaunchpadStore.Move(path, -1); }); left.IsEnabled = i > 0; menu.Items.Add(left);
                 var right = Item("向后移动", delegate { LaunchpadStore.Move(path, 1); }); right.IsEnabled = i >= 0 && i < pinned.Count - 1; menu.Items.Add(right);
             }
-            menu.Items.Add(Item("从启动台移除", delegate { LaunchpadStore.Remove(path); }));
+            if (inRecent)
+                menu.Items.Add(Item("移出「新增与下载」（不删原文件）", delegate { RecentCaptureService.DismissItem(path); }));
+            else
+                menu.Items.Add(Item("从启动台移除", delegate { LaunchpadStore.Remove(path); }));
             return menu;
         }
         void SendItem(string path, BoxData box)
@@ -586,18 +640,19 @@ namespace ClearDesk
             });
             foreach (var g in groups)
             {
-                string mode = "cat:" + g.Id;
+                string cid = g.Id;
+                string mode = "cat:" + cid;
                 AddCategoryPill(g.Name + " (" + g.Items.Count + ")", !searching && string.Equals(activeViewMode, mode, StringComparison.OrdinalIgnoreCase), delegate
                 {
                     if (search != null && search.Text.Length > 0) search.Text = "";
                     activeViewMode = mode;
                     icons.ResetScroll();
                     Refresh(true);
-                });
+                }, cid);
             }
         }
 
-        void AddCategoryPill(string text, bool active, Action onClick)
+        void AddCategoryPill(string text, bool active, Action onClick, string dropCategoryId = null)
         {
             var bg = active
                 ? new SolidColorBrush(Color.FromArgb(180, 38, 128, 158))
@@ -614,22 +669,89 @@ namespace ClearDesk
                 Padding = new Thickness(12, 5, 12, 5),
                 Margin = new Thickness(0, 0, 8, 0),
                 Cursor = Cursors.Hand,
+                AllowDrop = !string.IsNullOrEmpty(dropCategoryId),
                 Child = Program.Text(text, 12, active ? "#FFFFFF" : "#DCE6F2")
             };
             pill.MouseEnter += delegate { if (!active) pill.Background = new SolidColorBrush(Color.FromArgb(56, 255, 255, 255)); };
             pill.MouseLeave += delegate { if (!active) pill.Background = bg; };
             pill.MouseLeftButtonUp += delegate (object s, MouseButtonEventArgs e) { onClick(); e.Handled = true; };
+            if (!string.IsNullOrEmpty(dropCategoryId))
+            {
+                string cid = dropCategoryId;
+                DragEventHandler onPillDrag = delegate (object s, DragEventArgs e)
+                {
+                    var eff = AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects);
+                    if (eff != DragDropEffects.None)
+                    {
+                        e.Effects = eff;
+                        pill.Background = new SolidColorBrush(Color.FromArgb(185, 42, 168, 214));
+                        pill.BorderBrush = new SolidColorBrush(Color.FromArgb(240, 168, 238, 255));
+                        e.Handled = true;
+                    }
+                };
+                pill.DragEnter += onPillDrag;
+                pill.DragOver += onPillDrag;
+                pill.DragLeave += delegate { pill.Background = bg; pill.BorderBrush = border; };
+                pill.Drop += delegate (object s, DragEventArgs e)
+                {
+                    pill.Background = bg;
+                    pill.BorderBrush = border;
+                    HandleLaunchpadDrop(AppCategorizer.ExtractDroppedPaths(e.Data), cid, null);
+                    e.Handled = true;
+                };
+            }
             categoryBar.Children.Add(pill);
+        }
+
+        void HandleLaunchpadDrop(IList<string> dropped, string targetCategoryId, string pulseVirtualPath)
+        {
+            if (dropped == null || dropped.Count == 0) return;
+            bool isRecent = string.Equals(targetCategoryId, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+            bool hasConcreteCategory = !string.IsNullOrWhiteSpace(targetCategoryId) && !isRecent;
+
+            if (isRecent)
+            {
+                foreach (var p in dropped)
+                    RecentCaptureService.RecordCaptured(p, DateTime.UtcNow.Ticks);
+            }
+            else
+            {
+                LaunchpadStore.Pin(dropped);
+                if (hasConcreteCategory)
+                {
+                    foreach (var p in dropped)
+                    {
+                        AppCategorizer.SetManualOverride(p, targetCategoryId, false);
+                        RecentCaptureService.DismissItem(p, false);
+                    }
+                    Program.Save();
+                }
+            }
+            AppCategorizer.RefreshAllViews();
+            if (!string.IsNullOrEmpty(pulseVirtualPath))
+                icons.PulseTile(pulseVirtualPath);
+            string suffix = dropped.Count > 1 ? "（" + dropped.Count + " 项）" : "";
+            if (isRecent)
+                Toast("\uE8B7", "已加入「" + AppCategorizer.CategoryName(targetCategoryId) + "」" + suffix);
+            else if (hasConcreteCategory)
+                Toast("\uE8B7", "已移入「" + AppCategorizer.CategoryName(targetCategoryId) + "」" + suffix);
+            else
+                Toast("\uE710", "已添加到启动台" + suffix);
         }
 
         void Refresh(bool full = false)
         {
-            var groups = AppCategorizer.BuildGroups(paths, "launchpad");
+            bool showRecent = RecentCaptureService.IsEnabled();
+            var recentItems = showRecent ? RecentCaptureService.CollectRecentItems(Program.S.LaunchpadHidden) : null;
+            var groups = showRecent
+                ? AppCategorizer.BuildGroupsWithRecent(paths, "launchpad", recentItems, true)
+                : AppCategorizer.BuildGroups(paths, "launchpad");
             RebuildCategoryBar(groups);
             string q = (search.Text ?? "").Trim();
             if (q.Length > 0)
             {
-                shownPaths = paths.Where(p => Program.DisplayName(p).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+                IEnumerable<string> pool = showRecent ? paths.Concat(recentItems).Distinct(StringComparer.OrdinalIgnoreCase) : (IEnumerable<string>)paths;
+                shownPaths = pool.Where(p => Program.DisplayName(p).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
                 restPending = false;
                 icons.SetItems(shownPaths);
                 return;
@@ -645,7 +767,8 @@ namespace ClearDesk
             {
                 string cid = activeViewMode.Substring(4);
                 var match = groups.FirstOrDefault(g => string.Equals(g.Id, cid, StringComparison.OrdinalIgnoreCase));
-                if (match != null && match.Items.Count > 0)
+                bool allowEmpty = match != null && string.Equals(match.Id, AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+                if (match != null && (match.Items.Count > 0 || allowEmpty))
                 {
                     shownPaths = match.Items.ToList();
                     restPending = false;

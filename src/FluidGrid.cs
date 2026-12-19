@@ -78,6 +78,11 @@ namespace ClearDesk
         public Action<string> Open;
         public Func<string, ContextMenu> MenuFor;
         public Action<string, string> Reorder;
+        public Func<string, DragEventArgs, bool> CanDropOnTile;
+        public Action<string, DragEventArgs> DropOnTile;
+        public Action<string> DropHoverChanged;
+        public bool EnableTileDrag;
+        Tile hoveredDropTile;
         public FluidGrid()
         {
             UseLayoutRounding = true;
@@ -195,8 +200,59 @@ namespace ClearDesk
             }
 
             foreach (var removed in old.Values)
+            {
+                if (removed == hoveredDropTile) SetHoveredDropTile(null);
                 canvas.Children.Remove(removed.Host);
+            }
             Reflow();
+        }
+
+        public void ClearDropHighlight()
+        {
+            SetHoveredDropTile(null);
+        }
+
+        public void PulseTile(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            var tile = tiles.FirstOrDefault(t => string.Equals(t.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (tile == null) return;
+            FluidUI.Animate(tile.Icon, 1, 1.18, 120);
+            var tmr = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            tmr.Tick += delegate
+            {
+                tmr.Stop();
+                FluidUI.Animate(tile.Icon, 1, 1, 220);
+            };
+            tmr.Start();
+        }
+
+        void SetHoveredDropTile(Tile next)
+        {
+            if (hoveredDropTile == next) return;
+            if (hoveredDropTile != null)
+            {
+                hoveredDropTile.Host.Background = Brushes.Transparent;
+                hoveredDropTile.Host.BorderBrush = Brushes.Transparent;
+                hoveredDropTile.Host.BorderThickness = new Thickness(0);
+                FluidUI.Animate(hoveredDropTile.Icon, 1, 1, 160);
+            }
+            hoveredDropTile = next;
+            if (hoveredDropTile != null)
+            {
+                bool isRecent = string.Equals(AppCategorizer.ParseCategoryId(hoveredDropTile.Path), AppCategorizer.RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+                hoveredDropTile.Host.CornerRadius = new CornerRadius(14);
+                hoveredDropTile.Host.Background = isRecent
+                    ? new SolidColorBrush(Color.FromArgb(62, 46, 228, 178))
+                    : new SolidColorBrush(Color.FromArgb(58, 108, 212, 255));
+                hoveredDropTile.Host.BorderBrush = isRecent
+                    ? new SolidColorBrush(Color.FromArgb(225, 118, 255, 214))
+                    : new SolidColorBrush(Color.FromArgb(225, 165, 232, 255));
+                hoveredDropTile.Host.BorderThickness = new Thickness(1.6);
+                FluidUI.Animate(hoveredDropTile.Icon, 1, 1.14, 140);
+            }
+            if (DropHoverChanged != null)
+                DropHoverChanged(hoveredDropTile == null ? null : hoveredDropTile.Path);
         }
 
         Tile Create(string path)
@@ -235,6 +291,11 @@ namespace ClearDesk
             tile.Host = new Border
             {
                 Child = tile.Button,
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(14),
+                AllowDrop = true,
                 RenderTransform = tile.Position
             };
             Point down = new Point();
@@ -270,22 +331,64 @@ namespace ClearDesk
             tile.Button.ContextMenu = new ContextMenu();
             tile.Button.PreviewMouseMove += delegate (object sender, MouseEventArgs e)
             {
-                if (Reorder == null || e.LeftButton != MouseButtonState.Pressed || dragged)
+                if ((Reorder == null && !EnableTileDrag) || e.LeftButton != MouseButtonState.Pressed || dragged)
+                    return;
+                if (AppCategorizer.IsVirtualCategory(path))
                     return;
                 var p = e.GetPosition(this);
                 if ((p - down).Length < 8)
                     return;
                 dragged = true;
                 var data = new DataObject("ClearDesk.Reference", path);
-                DragDrop.DoDragDrop(tile.Button, data, DragDropEffects.Move);
+                DragDrop.DoDragDrop(this, data, DragDropEffects.Move);
+                ClearDropHighlight();
                 FluidUI.Animate(tile.Icon, 1, 1, 180);
             };
-            tile.Button.Drop += delegate (object sender, DragEventArgs e)
+            DragEventHandler onTileDragOver = delegate (object sender, DragEventArgs e)
             {
-                if (e.Data.GetDataPresent("ClearDesk.Reference") && Reorder != null)
+                if (CanDropOnTile != null && CanDropOnTile(path, e))
                 {
-                    Reorder((string)e.Data.GetData("ClearDesk.Reference"), path);
+                    e.Effects = AppCategorizer.DropEffectFor(e.Data, e.AllowedEffects);
+                    SetHoveredDropTile(tile);
                     e.Handled = true;
+                    return;
+                }
+                if (hoveredDropTile == tile) SetHoveredDropTile(null);
+                if (e.Data.GetDataPresent("ClearDesk.Reference") && Reorder != null && !AppCategorizer.IsVirtualCategory(path))
+                {
+                    e.Effects = DragDropEffects.Move;
+                    e.Handled = true;
+                }
+            };
+            tile.Host.PreviewDragEnter += onTileDragOver;
+            tile.Host.PreviewDragOver += onTileDragOver;
+            tile.Host.PreviewDragLeave += delegate (object sender, DragEventArgs e)
+            {
+                if (hoveredDropTile == tile)
+                {
+                    var pt = e.GetPosition(tile.Host);
+                    if (pt.X <= 1 || pt.Y <= 1 || pt.X >= tile.Host.ActualWidth - 1 || pt.Y >= tile.Host.ActualHeight - 1)
+                        SetHoveredDropTile(null);
+                }
+            };
+            tile.Host.PreviewDrop += delegate (object sender, DragEventArgs e)
+            {
+                if (CanDropOnTile != null && CanDropOnTile(path, e) && DropOnTile != null)
+                {
+                    SetHoveredDropTile(null);
+                    DropOnTile(path, e);
+                    e.Handled = true;
+                    return;
+                }
+                SetHoveredDropTile(null);
+                if (e.Data.GetDataPresent("ClearDesk.Reference") && Reorder != null && !AppCategorizer.IsVirtualCategory(path))
+                {
+                    string src = e.Data.GetData("ClearDesk.Reference") as string;
+                    if (!string.IsNullOrEmpty(src) && !AppCategorizer.IsVirtualCategory(src))
+                    {
+                        Reorder(src, path);
+                        e.Handled = true;
+                    }
                 }
             };
             return tile;

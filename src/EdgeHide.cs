@@ -63,6 +63,7 @@ namespace ClearDesk
         internal bool Tucked_ { get; private set; }
         internal EdgeSide Side { get; private set; }
         internal bool Dropping;
+        internal void EndDrop() { Dropping = false; leftAt = DateTime.UtcNow; }
         internal Func<Point?> TestPointer;           // tests: a fake pointer (DIP); null = real cursor
         internal Func<Rect> TestScreen;              // tests: a fake screen
         internal int Slides;

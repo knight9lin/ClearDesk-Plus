@@ -147,6 +147,16 @@ namespace ClearDesk
                         cats[kv.Key] = kv.Value.Trim();
             }
             s.AppCategoryOverrides = cats;
+            if (s.RecentDismissed == null) s.RecentDismissed = new List<string>();
+            var cap = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            if (s.RecentCaptured != null)
+            {
+                foreach (var kv in s.RecentCaptured)
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && kv.Value > 0)
+                        cap[kv.Key] = kv.Value;
+            }
+            s.RecentCaptured = cap;
+            if (s.RecentWindowDays < 1 || s.RecentWindowDays > 90) s.RecentWindowDays = RecentCaptureService.DefaultWindowDays;
         }
 
         /// <summary>

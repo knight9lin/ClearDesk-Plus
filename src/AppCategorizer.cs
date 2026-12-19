@@ -30,9 +30,11 @@ namespace ClearDesk
     internal static class AppCategorizer
     {
         internal const string Prefix = "@cat:";
+        internal const string RecentCategoryId = "recent";
 
         internal static readonly AppCategoryDef[] BuiltIn = new[]
         {
+            new AppCategoryDef { Id = RecentCategoryId, Name = "新增与下载", Order = -1, TintTop = Color.FromArgb(198, 22, 146, 124), TintBottom = Color.FromArgb(224, 14, 86, 76) },
             new AppCategoryDef { Id = "dev",    Name = "开发与工程", Order = 0, TintTop = Color.FromArgb(185, 38, 78, 138),  TintBottom = Color.FromArgb(215, 22, 44, 82) },
             new AppCategoryDef { Id = "games",  Name = "游戏与娱乐", Order = 1, TintTop = Color.FromArgb(185, 88, 52, 142),  TintBottom = Color.FromArgb(215, 48, 28, 86) },
             new AppCategoryDef { Id = "social", Name = "社交与办公", Order = 2, TintTop = Color.FromArgb(185, 34, 112, 106), TintBottom = Color.FromArgb(215, 20, 66, 64) },
@@ -189,7 +191,15 @@ namespace ClearDesk
             return null;
         }
 
-        internal static void SetManualOverride(string path, string categoryId)
+        internal static bool HasManualAppCategory(string path)
+        {
+            string manual = GetManualOverride(path);
+            return !string.IsNullOrEmpty(manual)
+                && !string.Equals(manual, "docs", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(manual, RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static void SetManualOverride(string path, string categoryId, bool save = true)
         {
             if (Program.S == null || string.IsNullOrEmpty(path)) return;
             if (Program.S.AppCategoryOverrides == null)
@@ -204,12 +214,122 @@ namespace ClearDesk
             {
                 Program.S.AppCategoryOverrides[string.IsNullOrEmpty(key) ? path : key] = categoryId.Trim();
             }
-            Program.Save();
+            Invalidate(path);
+            if (save) Program.Save();
+        }
+
+        internal static DragDropEffects DropEffectFor(IDataObject data, DragDropEffects allowed)
+        {
+            if (data == null) return DragDropEffects.None;
+            if (data.GetDataPresent("ClearDesk.Reference"))
+            {
+                string r = data.GetData("ClearDesk.Reference") as string;
+                if (!string.IsNullOrWhiteSpace(r) && !IsVirtualCategory(r))
+                    return (allowed & DragDropEffects.Move) != 0 ? DragDropEffects.Move : DragDropEffects.Copy;
+                return DragDropEffects.None;
+            }
+            if (data.GetDataPresent(DataFormats.FileDrop))
+            {
+                // Never return Move for external Explorer drops so Windows never deletes or moves the source file
+                if ((allowed & DragDropEffects.Link) != 0) return DragDropEffects.Link;
+                if ((allowed & DragDropEffects.Copy) != 0) return DragDropEffects.Copy;
+            }
+            return DragDropEffects.None;
+        }
+
+        internal static List<string> ExtractDroppedPaths(IDataObject data)
+        {
+            var result = new List<string>();
+            if (data == null) return result;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (data.GetDataPresent("ClearDesk.Reference"))
+            {
+                string r = data.GetData("ClearDesk.Reference") as string;
+                if (!string.IsNullOrWhiteSpace(r) && !IsVirtualCategory(r))
+                {
+                    if (Program.Preview || SystemItems.IsSystem(r) || r.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || File.Exists(r) || Directory.Exists(r))
+                        if (seen.Add(r)) result.Add(r);
+                }
+            }
+            if (data.GetDataPresent(DataFormats.FileDrop))
+            {
+                var arr = data.GetData(DataFormats.FileDrop) as string[];
+                if (arr != null)
+                {
+                    foreach (var raw in arr)
+                    {
+                        if (string.IsNullOrWhiteSpace(raw) || IsVirtualCategory(raw)) continue;
+                        string p = raw.Trim();
+                        if (!Program.Preview && !File.Exists(p) && !Directory.Exists(p)) continue;
+                        if (seen.Add(p)) result.Add(p);
+                    }
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Assigns dropped desktop/external/internal items into a box and optionally into a specific category folder
+        /// without moving or modifying any file on disk.
+        /// </summary>
+        internal static int ApplyDropToBox(BoxData state, IEnumerable<string> rawPaths, string targetCategoryId, out string targetCategoryLabel, bool save = true)
+        {
+            targetCategoryLabel = null;
+            if (state == null || rawPaths == null) return 0;
+            var items = rawPaths.Where(p => !string.IsNullOrWhiteSpace(p) && !IsVirtualCategory(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (items.Count == 0) return 0;
+
+            bool isRecent = string.Equals(targetCategoryId, RecentCategoryId, StringComparison.OrdinalIgnoreCase);
+            bool hasConcreteCategory = !string.IsNullOrWhiteSpace(targetCategoryId) && !isRecent;
+            string filter = DesktopClassifier.NormalizeFilter(state.DesktopFilter);
+            int count = 0;
+
+            foreach (var p in items)
+            {
+                state.Excluded.RemoveAll(x => string.Equals(x, p, StringComparison.OrdinalIgnoreCase));
+
+                if (isRecent)
+                {
+                    RecentCaptureService.RecordCaptured(p, DateTime.UtcNow.Ticks);
+                    count++;
+                    continue;
+                }
+
+                if (!state.Items.Contains(p, StringComparer.OrdinalIgnoreCase))
+                    state.Items.Add(p);
+
+                if (hasConcreteCategory)
+                {
+                    SetManualOverride(p, targetCategoryId, false);
+                    RecentCaptureService.DismissItem(p, false);
+                }
+                else if (state.Desktop && filter == "apps" && !DesktopClassifier.IsApp(p) && !HasManualAppCategory(p))
+                {
+                    SetManualOverride(p, "other", false);
+                }
+
+                DesktopClassifier.Invalidate(p);
+                Invalidate(p);
+                count++;
+            }
+
+            if (isRecent)
+                targetCategoryLabel = CategoryName(RecentCategoryId);
+            else if (hasConcreteCategory)
+                targetCategoryLabel = CategoryName(targetCategoryId);
+            else if (state.GroupByCategory && items.Count == 1)
+                targetCategoryLabel = CategoryName(Classify(items[0]));
+
+            if (save) Program.Save();
+            return count;
         }
 
         internal static List<KeyValuePair<string, string>> AllCategoriesForMenu()
         {
-            var list = BuiltIn.Where(b => b.Id != "docs").Select(b => new KeyValuePair<string, string>(b.Id, b.Name)).ToList();
+            var list = BuiltIn.Where(b => b.Id != "docs" && b.Id != RecentCategoryId).Select(b => new KeyValuePair<string, string>(b.Id, b.Name)).ToList();
             var map = Program.S == null ? null : Program.S.AppCategoryOverrides;
             if (map != null)
             {
@@ -426,6 +546,12 @@ namespace ClearDesk
             return order;
         }
 
+        internal static void Invalidate(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            lock (CacheLock) AutoCache.Remove(path);
+        }
+
         internal static void ClearCacheAndReclassify()
         {
             List<string> oldVirtuals;
@@ -468,14 +594,57 @@ namespace ClearDesk
                 {
                     var top4 = g.Items.Take(4).ToList();
                     List<string> prev;
+                    string prevLabel;
+                    string newLabel = g.Name + " (" + g.Items.Count + ")";
                     bool changed = !ActiveFolderMembers.TryGetValue(g.VirtualPath, out prev)
-                        || !prev.SequenceEqual(top4, StringComparer.OrdinalIgnoreCase);
+                        || !prev.SequenceEqual(top4, StringComparer.OrdinalIgnoreCase)
+                        || !ActiveFolderLabels.TryGetValue(g.VirtualPath, out prevLabel)
+                        || !string.Equals(prevLabel, newLabel, StringComparison.Ordinal);
                     ActiveFolderMembers[g.VirtualPath] = top4;
-                    ActiveFolderLabels[g.VirtualPath] = g.Name + " (" + g.Items.Count + ")";
+                    ActiveFolderLabels[g.VirtualPath] = newLabel;
                     if (changed) IconCache.Forget(g.VirtualPath);
                 }
             }
 
+            return groups;
+        }
+
+        internal static List<AppCategoryGroup> BuildGroupsWithRecent(IEnumerable<string> items, string scope, IEnumerable<string> recentItems, bool includeEmptyRecent)
+        {
+            var groups = BuildGroups(items, scope);
+            var recentList = (recentItems ?? Enumerable.Empty<string>())
+                .Where(p => !string.IsNullOrEmpty(p) && !IsVirtualCategory(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (!includeEmptyRecent && recentList.Count == 0)
+                return groups;
+
+            string vpath = VirtualPathFor(RecentCategoryId, scope);
+            var recentGroup = new AppCategoryGroup
+            {
+                Id = RecentCategoryId,
+                Name = CategoryName(RecentCategoryId),
+                VirtualPath = vpath,
+                Items = recentList
+            };
+
+            lock (CacheLock)
+            {
+                var top4 = recentList.Take(4).ToList();
+                List<string> prev;
+                string prevLabel;
+                string newLabel = recentGroup.Name + " (" + recentList.Count + ")";
+                bool changed = !ActiveFolderMembers.TryGetValue(vpath, out prev)
+                    || !prev.SequenceEqual(top4, StringComparer.OrdinalIgnoreCase)
+                    || !ActiveFolderLabels.TryGetValue(vpath, out prevLabel)
+                    || !string.Equals(prevLabel, newLabel, StringComparison.Ordinal);
+                ActiveFolderMembers[vpath] = top4;
+                ActiveFolderLabels[vpath] = newLabel;
+                if (changed) IconCache.Forget(vpath);
+            }
+
+            groups.Insert(0, recentGroup);
             return groups;
         }
 
@@ -530,6 +699,16 @@ namespace ClearDesk
                         dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(14, 255, 255, 255)), null, slot, 10, 10);
                     }
                 }
+
+                // Visual cue on the "新增与下载" smart folder: subtle bright emerald dot when items exist
+                if (string.Equals(cid, RecentCategoryId, StringComparison.OrdinalIgnoreCase) && members.Count > 0)
+                {
+                    var halo = new SolidColorBrush(Color.FromArgb(110, 94, 255, 214));
+                    var dot = new SolidColorBrush(Color.FromArgb(245, 72, 245, 194));
+                    var dotPen = new Pen(new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)), 1.6);
+                    dc.DrawEllipse(halo, null, new Point(108, 20), 13, 13);
+                    dc.DrawEllipse(dot, dotPen, new Point(108, 20), 8.5, 8.5);
+                }
             }
 
             var rtb = new RenderTargetBitmap(S, S, 96, 96, PixelFormats.Pbgra32);
@@ -548,7 +727,7 @@ namespace ClearDesk
             }
         }
 
-        internal static System.Windows.Controls.MenuItem BuildMoveCategoryMenu(Window owner, string path)
+        internal static System.Windows.Controls.MenuItem BuildMoveCategoryMenu(Window owner, string path, Action onAssigned = null)
         {
             var move = new System.Windows.Controls.MenuItem { Header = "软件分类文件夹" };
             string current = Classify(path);
@@ -565,13 +744,14 @@ namespace ClearDesk
                 item.Click += delegate
                 {
                     SetManualOverride(path, cid);
+                    if (onAssigned != null) onAssigned();
                     RefreshAllViews();
                 };
                 move.Items.Add(item);
             }
             move.Items.Add(new System.Windows.Controls.Separator());
             var custom = new System.Windows.Controls.MenuItem { Header = "新建自定义分类…" };
-            custom.Click += delegate { PromptCustomCategory(owner, path); };
+            custom.Click += delegate { PromptCustomCategory(owner, path, onAssigned); };
             move.Items.Add(custom);
             if (hasManual)
             {
@@ -579,6 +759,7 @@ namespace ClearDesk
                 reset.Click += delegate
                 {
                     SetManualOverride(path, null);
+                    if (onAssigned != null) onAssigned();
                     RefreshAllViews();
                 };
                 move.Items.Add(reset);
@@ -586,7 +767,7 @@ namespace ClearDesk
             return move;
         }
 
-        static void PromptCustomCategory(Window owner, string path)
+        static void PromptCustomCategory(Window owner, string path, Action onAssigned = null)
         {
             var dialog = new Window
             {
@@ -612,6 +793,7 @@ namespace ClearDesk
                 if (name.Length > 0)
                 {
                     SetManualOverride(path, name);
+                    if (onAssigned != null) onAssigned();
                     RefreshAllViews();
                     dialog.Close();
                 }

@@ -11,7 +11,7 @@
 [![Build](https://img.shields.io/badge/Build-Roslyn%20Deterministic%20%2B%20Self%20Test-10B981)](#开发构建与自动化测试)
 [![License](https://img.shields.io/badge/License-MIT-F59E0B)](LICENSE)
 
-> 基于开源项目 [visual-life/ClearDesk](https://github.com/visual-life/ClearDesk)（v2.4.3，MIT License）深度增强（修改 20 个核心源码文件、新增 5 个独立模块、净增 1,294 行代码）。
+> 基于开源项目 [visual-life/ClearDesk](https://github.com/visual-life/ClearDesk)（v2.4.3，MIT License）深度增强（修改 20 个核心源码文件、新增 7 个独立模块与测试文件，累计 `+5,731 / -92` 行代码与测试）。
 >
 > 配套灵动岛：👉 **[Wisland Plus](https://github.com/knight9lin/wisland-plus)** ｜ 套装总览：👉 **[WinDesk-Suite](https://github.com/knight9lin/WinDesk-Suite)**
 
@@ -33,14 +33,24 @@
 - **同名 `.lnk` / `.url` 自动去重**：同一软件同时存在 `.lnk` 与 `.url` 时自动去重并优先保留高清 `.lnk` 图标；结合文件 `mtime` 缓存机制避免重复 IO 解析。
 - **完整交互闭环**：在桌面收纳格（[OrganizerWindow.cs](src/OrganizerWindow.cs)）中离屏合成 **2×2 微缩应用图标毛玻璃文件夹**，支持文件夹下钻/返回导航、右键手动调整分类、**一键重新扫描分类**、按类拆分收纳格；在启动台（[DockAndLaunchpad.cs](src/DockAndLaunchpad.cs)）顶部接入**类别筛选胶囊栏**。
 
-### 2. 进程隔离防强杀任务栏自愈架构（`TaskbarRecoveryHost.cs`）
+### 2. 实时捕获「新增与下载」智能收件箱（`RecentCaptureService.cs`）
+- **双源实时监听**：通过 [src/RecentCaptureService.cs](src/RecentCaptureService.cs) 并发监听用户桌面、公共桌面与 Windows Known Folder「下载」目录（通过 `SHGetKnownFolderPath` 自动适配迁移至非系统盘的下载目录），新增快捷方式、文件或下载完成后自动按最新时间倒序汇入顶置毛玻璃文件夹 **「新增与下载」**（右上角绿点提示），零文件移动。
+- **精准降噪与容错**：桌面扫描仅依据文件创建时间与实时监听捕获时间，避免软件自动更新改写旧快捷方式 `LastWriteTime` 造成误抓；自动过滤 Chrome / Edge / UC / 迅雷 / Aria2 / 百度网盘等 15+ 类未完成下载临时文件（`.crdownload`、`.ucdownloading`、`.part`、`.td.cfg`、`.aria2` 等），下载完成重命名后 350ms 防抖入列，并在 1.2s 后自动补刷新建图标缓存防止白板图标。
+- **灵活整理闭环**：支持 1 / 3 / 7 / 30 天保留窗口配置、一键清空列表（不删原文件）、重新扫描、右键「打开所在文件夹」定位原文件以及单独拆出为独立桌面收纳格；同时在设置页「桌面收纳」中提供实时开关。
+
+### 3. 桌面图标直拖归类与弹簧交互（`FluidGrid.cs` · `OrganizerWindow.cs` · `DockAndLaunchpad.cs`）
+- **无侵入直拖归类**：支持从 Windows 桌面或资源管理器单选/多选图标，直接拖入毛玻璃收纳格中的指定 2×2 分类文件夹、已打开的分类视图、独立分类收纳格或启动台类别胶囊；外部 `FileDrop` 强制采用 `Link / Copy` 协议，绝不返回 `Move`，彻底杜绝系统误删或挪动原文件。
+- **直观视觉与弹簧导航**：悬停目标文件夹时自动放大并高亮荧光毛玻璃描边，框底实时显示目标分类提示条；**折叠态收纳格**在拖拽悬停 380ms 后自动弹簧展开，未放下即离开则自动还原折叠；点进某分类后拖动内部图标悬停左上角 `← 返回` 按钮 320ms 自动退回全部分类视图，轻松跨分类重排。
+- **跨框与收件箱联动**：支持在不同收纳格间互拖归类；将任意项目拖入具体软件分类后自动同步移出「新增与下载」收件箱，并兼容将绿色软件文件夹或脚本直接拖入指定分类保留。
+
+### 4. 进程隔离防强杀任务栏自愈架构（`TaskbarRecoveryHost.cs`）
 - **根因定位**：原版崩溃守护采用同名子进程（`ClearDesk.exe --guard`），在任务管理器点击“结束任务”或强杀进程树时会被一并终止；且原 `TopTaskbar.Restore()` 未重新置顶 Win11 Xaml Island 任务栏帧，也未广播工作区更新消息。
 - **彻底修复**：新增独立守护程序 [scripts/TaskbarRecoveryHost.cs](scripts/TaskbarRecoveryHost.cs)（由 [build.ps1](build.ps1) 编译为独立 `TaskbarRecoveryHost.exe`），实现父子进程隔离与状态快照持久化。即使主进程异常崩溃或被强杀，守护进程也能瞬间还原原生任务栏、刷新 Windows 11 Xaml Island 层级并广播 `WM_SETTINGCHANGE(SPI_SETWORKAREA)`，确保工作区与最大化窗口边界立即恢复正常。
 
-### 3. 零延迟开机自启与后台异步初始化
+### 5. 零延迟开机自启与后台异步初始化
 - 重构 [src/StartupManager.cs](src/StartupManager.cs) 与主程序初始化流程：接入**零延迟登录计划任务**，将非关键组件扫描与状态同步移至后台异步流水线，显著缩短开机登录后的白屏/等待耗时。
 
-### 4. 快捷控制中心、Dock 多窗口切换与全屏状态栏协同
+### 6. 快捷控制中心、Dock 多窗口切换与全屏状态栏协同
 - **快捷控制中心与系统子页**（[ControlCenterPopup.cs](src/ControlCenterPopup.cs) · [ControlCenterSubPages.cs](src/ControlCenterSubPages.cs)）：新增独立弹出式控制中心，封装 DDC/CI / WMI 亮度调节、Native WLAN API Wi-Fi 列表子页、蓝牙设备管理子页与托盘集成。
 - **Dock 同应用多窗口切换器**（[DockWindowSwitcher.cs](src/DockWindowSwitcher.cs)）：同一软件开启多个顶层窗口时，悬停/点击即可呼出多窗口切换浮层快速定位目标窗口。
 - **全屏状态下 Dock 可见性优化**（[DockAutoHide.cs](src/DockAutoHide.cs) · [DockWindow.cs](src/DockWindow.cs)）：支持网页全屏与应用全屏下像原生状态栏一样保留可见，避免与全屏网页或顶部灵动岛产生遮挡冲突。
@@ -58,9 +68,10 @@ flowchart TB
     end
 
     subgraph Desktop["桌面整理与分类层"]
-        Cat["AppCategorizer.cs\n(.lnk 路径 + .url 协议 + mtime 缓存 + 去重)"]
-        Org["OrganizerWindow.cs\n(2x2 玻璃文件夹 / 下钻 / 重扫)"]
-        LP["LaunchpadWindow\n(顶部类别筛选胶囊栏)"]
+        Recent["RecentCaptureService.cs\n(桌面 + Known Folder 下载实时监听与临时文件过滤)"]
+        Cat["AppCategorizer.cs\n(.lnk 路径 + .url 协议 + 直拖归类 + 去重)"]
+        Org["OrganizerWindow.cs & FluidGrid.cs\n(2x2 玻璃文件夹 · 拖放高亮 · 折叠弹簧展开)"]
+        LP["LaunchpadWindow\n(类别筛选胶囊 · 拖放归类)"]
     end
 
     subgraph DockSys["Dock 与系统控制层"]
@@ -72,6 +83,7 @@ flowchart TB
     TaskSched --> MainProc
     MainProc -. "持久化恢复快照 & 存活监听" .-> GuardProc
     GuardProc -. "异常强杀即刻恢复 Win11 任务栏 & 工作区" .-> MainProc
+    Recent --> Cat
     Cat --> Org & LP
     Dock --> Switcher & CC
 ```
